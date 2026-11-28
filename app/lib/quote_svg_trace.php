@@ -110,7 +110,7 @@ function quote_svg_trace_upload(): never
         $prep = StPrep::prepare($source, $png, $settings);
         if (!$prep) quote_svg_trace_json(422, ['error'=>'Could not read the artwork. Try exporting it as PNG.']);
         if (($_POST['intent'] ?? '')==='bitmap') {
-            quote_svg_trace_bitmap($png,$settings,$prep);
+            quote_svg_trace_bitmap($png,$prep['settings'] ?? $settings,$prep);
         }
         $result = StConversion::tracePrepared($png, $svg, $prep, $settings, 35, 768, StConfig::load());
         if (!$result['ok']) {
@@ -120,7 +120,9 @@ function quote_svg_trace_upload(): never
         if (filesize($svg) > 8 * 1024 * 1024) quote_svg_trace_json(422, ['error'=>'This result is too large to edit. Choose fewer colours or increase Remove specks.']);
         $art = StConversion::readSvg($svg, $prep, $settings);
         if (!$art || !str_contains($art, '<path')) quote_svg_trace_json(422, ['error'=>'No curves were found. Adjust the background or threshold and convert again.']);
-        quote_svg_trace_json(200, ['svg'=>$art, 'width'=>$prep['source_width'], 'height'=>$prep['source_height'], 'duration_ms'=>(int)((hrtime(true) - $started) / 1e6)]);
+        quote_svg_trace_json(200, ['svg'=>$art, 'width'=>$prep['source_width'], 'height'=>$prep['source_height'],
+            'mode'=>$prep['settings']['colormode'], 'scale'=>$prep['scale'],
+            'duration_ms'=>(int)((hrtime(true) - $started) / 1e6)]);
     } catch (Throwable $error) {
         error_log('SVG trace failed: ' . $error->getMessage());
         quote_svg_trace_json(500, ['error'=>'The tracer could not finish. Please retry with a smaller logo.']);
@@ -145,6 +147,7 @@ function quote_svg_trace_bitmap(string $png,array $settings,array $prep): never
         imagecolortransparent($image,hexdec(substr($prep['key'],1)));
     }
     header('Content-Type: image/png');
+    header('X-Trace-Mode: '.$settings['colormode']);
     header('X-Trace-Palette: '.implode(',',$prep['palette'] ?? []));
     imagepng($image,null,3);
     exit;

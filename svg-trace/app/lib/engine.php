@@ -20,6 +20,10 @@ final class StEngine
 
     /** Presets shown in the workspace. Values mirror the settings schema below. */
     public const PRESETS = [
+        'smart' => ['label' => 'One-Click Trace', 'colormode' => 'auto', 'hierarchical' => 'cutout', 'mode' => 'auto',
+                    'output' => 'fill', 'colors' => 0, 'remove_bg' => 2, 'threshold' => 128,
+                    'filter_speckle' => 1, 'color_precision' => 8, 'gradient_step' => 0,
+                    'corner_threshold' => 42, 'segment_length' => 3.5, 'splice_threshold' => 45, 'path_precision' => 3],
         'logo' => ['label' => 'Logo / flat colours', 'colormode' => 'color', 'hierarchical' => 'stacked', 'mode' => 'spline',
                    'output' => 'fill', 'colors' => 0, 'remove_bg' => 1, 'threshold' => 128,
                    'filter_speckle' => 4, 'color_precision' => 8, 'gradient_step' => 0,

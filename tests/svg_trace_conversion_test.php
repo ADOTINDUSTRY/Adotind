@@ -125,7 +125,51 @@ try {
             throw new RuntimeException("Selected ink missing from $output SVG.");
         }
     }
-    echo "Logo, centreline, fractional edges, tone cleanup, separate inks, corners and counters passed.\n";
+    $smart=StEngine::normaliseSettings(['preset'=>'smart']);
+    $prep=StPrep::prepare($source,$png,$smart);
+    if ($prep['settings']['colormode']!=='color' || $prep['scale']!==3.0 ||
+        $prep['colors']!==3 || $prep['key']===null) {
+        throw new RuntimeException('Smart tracing did not recognise small multi-colour artwork and its paper.');
+    }
+    $mask=imagecreatefrompng($png);
+    $key=hexdec(substr($prep['key'],1));
+    foreach ([[3,3,$key],[32,37,$key],[30,55,0xff0000],[70,30,0x0000ff]] as [$x,$y,$expected]) {
+        if ((imagecolorat($mask,3*$x,3*$y)&0xffffff)!==$expected) {
+            throw new RuntimeException('Smart colour preparation lost an ink or kept opaque paper.');
+        }
+    }
+    $image=imagecreatetruecolor(630,260);
+    imagefill($image,0,0,0xf6f6f6);
+    imagefilledrectangle($image,98,31,459,214,0x101010);
+    imagefilledrectangle($image,130,55,438,180,0xf6f6f6);
+    imagefilledellipse($image,482,136,14,14,0x101010);
+    imagesetpixel($image,490,149,0x101010);
+    imagejpeg($image,$source,45);
+    $prep=StPrep::prepare($source,$png,$smart);
+    $run=StConversion::tracePrepared($png,$svg,$prep,$smart,30,768,StConfig::load());
+    $doc=new DOMDocument();
+    if ($prep['settings']['mode']!=='precise' || $prep['scale']!==2.0 || !$run['ok'] ||
+        !$doc->loadXML(StConversion::readSvg($svg,$prep,$smart))) {
+        throw new RuntimeException('Smart tracing did not select precise mode for compressed lettering.');
+    }
+    $paths=$doc->getElementsByTagName('path');
+    $loops=0; $straight=0;
+    foreach ($paths as $path) {
+        $loops+=substr_count($path->getAttribute('d'),'M');
+        $straight+=substr_count($path->getAttribute('d'),'L');
+    }
+    if ($paths->length!==2 || $loops!==3 || $straight<8 ||
+        $doc->documentElement->getAttribute('viewBox')!=='0 0 1260 520' ||
+        $doc->documentElement->getAttribute('width')!=='630') {
+        throw new RuntimeException('Smart SVG must keep the dot, sharp corners, counter and original scale while dropping a speck.');
+    }
+    $duplicates='<path d="M1 1L1 1L8 1L8 8Z" fill="#000000"/>';
+    file_put_contents($svg,'<svg xmlns="http://www.w3.org/2000/svg">'.$duplicates.$duplicates.'</svg>');
+    $result=StConversion::readSvg($svg,$prep,$smart);
+    if (substr_count($result,'<path')!==1 || str_contains($result,'M1 1L1 1')) {
+        throw new RuntimeException('SVG optimization must remove coincident paths and zero-length steps.');
+    }
+    echo "Manual and smart tracing, JPEG specks, corners, counters, colour quantization and SVG optimization passed.\n";
 } finally {
     foreach ([$source, $png, $svg] as $path) if (is_file($path)) unlink($path);
     rmdir($dir);

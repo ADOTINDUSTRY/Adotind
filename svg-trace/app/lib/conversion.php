@@ -11,6 +11,7 @@ final class StConversion
 {
     public static function tracePrepared(string $tmpPng, string $tmpSvg, array $prep, array $settings, int $timeout, int $memMb, StConfig $config): array
     {
+        $settings = $prep['settings'] ?? $settings;
         // Speckle size is chosen in original pixels and the tracer sees the scaled
         // image. Palette snapping already removes noise, so scale by half to keep
         // small details such as the holes in letters.
@@ -46,6 +47,8 @@ final class StConversion
 
     public static function readSvg(string $tmpSvg, array $prep, array $settings): ?string
     {
+        $smart = ($settings['preset'] ?? '') === 'smart';
+        $settings = $prep['settings'] ?? $settings;
         $output = $settings['output'] ?? 'fill';
         $raw = (string)file_get_contents($tmpSvg);
         if (($settings['preset'] ?? '')==='solid' && ($settings['colormode'] ?? '')==='bw'
@@ -58,14 +61,32 @@ final class StConversion
         if ($output === 'outline') {
             $raw = StLines::outline($raw, max($prep['width'], $prep['height']) / 400);
         }
-        return self::finaliseSvg($raw, $prep['width'], $prep['height'], $prep['source_width'], $prep['source_height']);
+        if (isset($prep['paper']) && $output==='fill') {
+            $paper = sprintf('<rect width="%d" height="%d" fill="#%02x%02x%02x"/>',$prep['width'],$prep['height'],...$prep['paper']);
+            $raw = preg_replace('/<svg\b[^>]*>/','$0'.$paper,$raw,1);
+        }
+        return self::finaliseSvg($raw, $prep['width'], $prep['height'], $prep['source_width'], $prep['source_height'],$smart);
     }
 
-    private static function finaliseSvg(string $svg, int $traceW, int $traceH, int $outW, int $outH): ?string
+    private static function finaliseSvg(string $svg, int $traceW, int $traceH, int $outW, int $outH,bool $optimise): ?string
     {
         $clean = StSecurity::sanitiseSvg($svg, true);
         if ($clean === null) {
             return null;
+        }
+        if ($optimise) {
+            // Drop zero-length straight steps in generated closed contours.
+            $clean = preg_replace_callback('/<path\b[^>]+>/',static function (array $path): string {
+                return preg_replace_callback('/\bd="([^"]*[Zz])"/',static function (array $match): string {
+                    $number = '-?(?:\d+(?:\.\d+)?|\.\d+)';
+                    $path = preg_replace('/([ML]\s*(' . $number . ')[ ,]+(' . $number . '))(?:\s*L\s*\2[ ,]+\3(?=\s*[A-Za-z]))+/', '$1', $match[1]) ?? $match[1];
+                    return 'd="' . $path . '"';
+                },$path[0]) ?? $path[0];
+            },$clean) ?? $clean;
+            // Identical adjacent opaque geometry contributes just one cutting path.
+            $clean = preg_replace_callback('/(<path\b[^>]*\/>)(?:\s*\1)+/',static function (array $match): string {
+                return str_contains($match[1],'opacity') ? $match[0] : $match[1];
+            },$clean) ?? $clean;
         }
         if ($traceW > 0 && $traceH > 0) {
             $clean = preg_replace_callback('/<svg\b[^>]*>/i', static function (array $m) use ($traceW, $traceH, $outW, $outH): string {

@@ -1,6 +1,8 @@
 <?php
 /** @var array $page */
+$privateTrace = !empty($page['private_trace']);
 $presets = $page['presets'];
+if (!$privateTrace) unset($presets['smart']);
 $maxBytes = (int)$page['upload']['max_bytes'];
 $maxSize = $maxBytes >= 1073741824 ? round($maxBytes / 1073741824, 1) . ' GB' : round($maxBytes / 1048576) . ' MB';
 $maxPx = number_format((int)$page['upload']['max_dimension_px']);
@@ -48,29 +50,30 @@ $slider = static function (string $name, array $s): void { ?>
 
       <label class="drop" id="drop" for="file">
         <input type="file" id="file" name="image" accept="<?= StSecurity::e(implode(',', array_map(static fn(string $e): string => '.' . $e, $exts))) ?>" hidden />
-        <strong id="drop-label">Drop an image here or click to choose</strong>
+        <strong id="drop-label"><?= $privateTrace ? 'Drop a logo to trace or choose an image' : 'Drop an image here or click to choose' ?></strong>
         <span class="muted"><?= StSecurity::e(implode(', ', $labels)) ?></span>
         <span class="muted">Up to <?= $maxSize ?> · <?= $maxPx ?> px</span>
         <span class="progress" id="progress" hidden><span></span></span>
       </label>
 
+      <details class="adv trace-options">
+      <summary><?= $privateTrace ? 'Fine-Tune (Optional)' : 'Trace settings' ?></summary>
       <label class="field">
         <span>Style</span>
         <select id="preset">
           <?php foreach ($presets as $key => $p): ?>
-            <option value="<?= StSecurity::e($key) ?>"<?= !empty($page['private_trace']) && $key === 'solid' ? ' selected' : '' ?>><?= StSecurity::e($p['label']) ?></option>
+            <option value="<?= StSecurity::e($key) ?>"<?= $privateTrace && $key === 'smart' ? ' selected' : '' ?>><?= StSecurity::e($p['label']) ?></option>
           <?php endforeach; ?>
         </select>
       </label>
 
-      <small class="muted" data-only="solid" hidden>Tracing automatically cleans the bitmap edges before fitting the curves. Use Logo / flat colours to keep separate colours.</small>
       <?php if (!empty($page['private_trace'])): ?>
       <fieldset class="bitmap-tools">
         <legend>Bitmap adjustments</legend>
         <label class="field bitmap-ink" data-only="solid"><span>Ink colour</span>
           <input type="color" name="ink_color" value="#000000" />
         </label>
-        <div data-only="color">
+        <div data-only="palette">
           <label class="field"><span>Replace a bitmap colour</span><select name="replace_from">
             <option value="">Keep original colours</option>
           </select></label>
@@ -111,33 +114,31 @@ $slider = static function (string $name, array $s): void { ?>
       </div>
 
       <div class="seg" role="group" aria-label="Colour mode">
+        <?php if ($privateTrace): ?><label data-only="smart"><input type="radio" name="colormode" value="auto" /> Auto</label><?php endif; ?>
         <label><input type="radio" name="colormode" value="color" /> Colour</label>
         <label><input type="radio" name="colormode" value="bw" /> Black &amp; white</label>
       </div>
 
       <?php foreach ($simple as $name => $s) { $slider($name, $s); } ?>
 
-      <details class="adv">
-        <summary>More settings</summary>
         <div class="seg" role="group" aria-label="Layers" data-only="shapes">
           <label><input type="radio" name="hierarchical" value="stacked" /> Stacked</label>
           <label><input type="radio" name="hierarchical" value="cutout" /> Cut-out</label>
         </div>
         <div class="seg" role="group" aria-label="Curve type">
+          <?php if ($privateTrace): ?><label data-only="smart"><input type="radio" name="mode" value="auto" /> Auto</label><?php endif; ?>
           <label><input type="radio" name="mode" value="spline" /> Curves</label>
           <label><input type="radio" name="mode" value="polygon" /> Straight</label>
           <label data-only="shapes"><input type="radio" name="mode" value="pixel" /> Pixel</label>
           <label data-only="shapes" title="Sharp corners, exact straight lines and smooth curves: best for letters and CNC cutting"><input type="radio" name="mode" value="precise" /> Precise</label>
         </div>
         <?php foreach ($advanced as $name => $s) { $slider($name, $s); } ?>
-      </details>
-
       <label class="check"><input type="checkbox" id="auto"<?= empty($page['private_trace']) ? ' checked' : '' ?> /> Trace automatically when I change a setting</label>
-      <button class="btn btn-primary btn-lg ws-go" id="go" type="button" disabled>Convert to SVG</button>
       <?php if (!empty($page['private_trace'])): ?>
-      <button class="btn btn-primary ws-go" id="review-traced-points" type="button" hidden>Review traced points with AI</button>
       <button class="btn btn-sm" id="ai-trace" type="button" disabled>Redraw image with AI</button>
       <?php endif; ?>
+      </details>
+      <button class="btn btn-primary btn-lg ws-go" id="go" type="button" disabled>Convert to SVG</button>
       <p class="muted fine"><?= !empty($page['private_trace']) ? 'This tab remembers your work when you refresh. Download your SVG to keep a copy.' : 'Files are private and deleted automatically after 30 days.' ?></p>
     </aside>
 
@@ -180,6 +181,7 @@ $slider = static function (string $name, array $s): void { ?>
         <div class="ws-actions">
           <a class="btn btn-primary" id="download" href="#" download hidden>Download SVG</a>
           <button class="btn" id="edit" type="button" hidden title="Move, add or remove points and fix curves by hand">Edit points</button>
+          <?php if ($privateTrace): ?><button class="btn" id="review-traced-points" type="button" hidden>Review traced points with AI</button><?php endif; ?>
           <span class="muted fine" id="hint">Tip: for neon signs choose Centre lines; for laser / CNC cutting choose Outlines.</span>
         </div>
       </div>

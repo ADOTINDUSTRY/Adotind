@@ -20,6 +20,7 @@
   const compareSmooth = $('compare-smooth');
   let lastTraceRevision = -1;
   let bitmapUrl = '', bitmapRevision = -1;
+  let detectedMode = '';
   const exts = JSON.parse(ws.dataset.exts || '[]');
   const previewable = JSON.parse(ws.dataset.preview || '[]');
   const progress = $('progress');
@@ -101,10 +102,13 @@
       const o = $('o-' + el.name);
       if (o) o.textContent = el.name === 'colors' && el.value === '0' ? 'Auto' : el.value;
     });
-    const show = { color: value('colormode') !== 'bw', bw: value('colormode') === 'bw', shapes: value('output') !== 'centerline',
-      font: presetSel.value === 'font' && value('colormode') === 'bw',
-      solid: presetSel.value === 'solid' && value('colormode') === 'bw' };
-    go.textContent = show.solid ? 'Trace solid logo' : 'Convert to SVG';
+    const smart = presetSel.value === 'smart';
+    const selectedMode = value('colormode');
+    const mode = selectedMode === 'auto' ? detectedMode : selectedMode;
+    const show = { smart, color: mode !== 'bw', palette: mode === 'color', bw: mode === 'bw',
+      shapes: value('output') !== 'centerline', font: presetSel.value === 'font' && mode === 'bw',
+      solid: presetSel.value === 'solid' && mode === 'bw' };
+    go.textContent = smart ? (dl.hidden ? 'Trace logo' : 'Trace again') : show.solid ? 'Trace solid logo' : 'Convert to SVG';
     ws.querySelectorAll('[data-only]').forEach((el) => { el.hidden = !show[el.dataset.only]; });
   };
   const scheduleAuto = () => {
@@ -149,6 +153,7 @@
     if (exts.length && !exts.includes(ext)) { setStatus('This file type is not supported. You can upload: ' + ws.dataset.labels + '.', 'err'); return; }
     if (maxBytes && file.size > maxBytes) { setStatus('This file is too large (' + fmtSize(file.size) + '). The maximum is ' + fmtSize(maxBytes) + '.', 'err'); return; }
     pendingFile = file; vectorData = null;
+    detectedMode = '';
     release(bitmapUrl); bitmapUrl = ''; bitmapRevision = -1;
     imgBitmap?.removeAttribute('src');
     ws.querySelector('select[name="replace_from"]')?.replaceChildren(new Option('Keep original colours',''));
@@ -163,15 +168,19 @@
     else imgO.removeAttribute('src'); // shown after the server converts it
     view.hidden = false;
     zoom.fit();
-    setStatus(auto.checked ? 'Uploading…' : 'Ready. Choose a style and press Convert.');
+    const automaticUpload = presetSel.value === 'smart' || auto.checked;
+    setStatus(automaticUpload ? 'Uploading artwork…' : 'Ready. Choose a style and press Convert.',automaticUpload ? 'working' : '');
     refreshGo();
     if (draft) {
-      resumeTrace = auto.checked;
+      resumeTrace = automaticUpload;
       const settings = currentSettings();
       lastSettings = JSON.stringify(settings);
       save({source:{id:crypto.randomUUID(),name:file.name,file}, vector:null, editor:null, ai:null, settings});
     }
-    if (bitmapTab && (!auto.checked || editingBitmap())) bitmapTab.click();
+    if (presetSel.value === 'smart') {
+      ws.querySelector('[data-show="split"]').click();
+      convert();
+    } else if (bitmapTab && (!auto.checked || editingBitmap())) bitmapTab.click();
     else if (auto.checked) convert();
   };
   fileInput.addEventListener('change', () => choose(fileInput.files[0]));
@@ -331,6 +340,7 @@
     fd.append('preset', presetSel.value);
     fields().forEach((el) => {
       if (el.type === 'radio' && !el.checked) return;
+      if (el.name === 'ink_color' && presetSel.value === 'smart') return;
       fd.append(el.name, el.value);
     });
     if (pendingFile) fd.append('image', pendingFile);
@@ -341,17 +351,19 @@
     resumeTrace = !bitmap; saveSettings();
     const submittedRevision = revision;
     figV.classList.add('updating');
-    setStatus(pendingFile ? 'Uploading…' : 'Starting…');
+    setStatus(pendingFile ? 'Uploading artwork…' : 'Starting trace…','working');
     try {
       const res = await send(fd, !!pendingFile, bitmap);
       const data = res.data;
       if (convertUrl && submittedRevision !== revision) { finish(); return; }
       if (bitmap && res.ok) {
+        detectedMode = res.mode;
+        syncOutputs();
         release(bitmapUrl);
         imgBitmap.src = bitmapUrl = URL.createObjectURL(data);
         bitmapRevision = revision;
         const colours=ws.querySelector('select[name="replace_from"]');
-        if (colours && value('colormode')==='color') {
+        if (colours && detectedMode==='color') {
           const selected=colours.value;
           colours.replaceChildren(new Option('Keep original colours',''),...res.palette.map(hex=>new Option(hex.toUpperCase(),hex)));
           if (res.palette.includes(selected)) colours.value=selected;
@@ -363,6 +375,7 @@
       }
       if (!res.ok || !(convertUrl ? data.svg : data.job)) throw new Error(data.error || (res.status === 413 ? 'This file is too large for the server.' : 'Upload failed (' + res.status + ').'));
       if (convertUrl) {
+        detectedMode = data.mode || '';
         if (editingBitmap() && again!=='bitmap') ws.querySelector('[data-show="split"]').click();
         clearVector();
         const blob = new Blob([data.svg], { type: 'image/svg+xml' });
@@ -400,14 +413,14 @@
         const pc = Math.round(e.loaded / e.total * 100);
         progress.hidden = false;
         bar.style.width = pc + '%';
-        setStatus(pc < 100 ? `Uploading… ${pc}% of ${fmtSize(e.total)}` : 'Opening your file…');
+        setStatus(pc < 100 ? `Uploading… ${pc}% of ${fmtSize(e.total)}` : bitmap ? 'Preparing bitmap…' : 'Cleaning artwork and fitting curves…','working');
       };
     }
     xhr.onload = async () => {
       progress.hidden = true;
       if (bitmap && xhr.status === 200 && xhr.response.type === 'image/png') {
         const palette=(xhr.getResponseHeader('X-Trace-Palette') || '').split(',').filter(hex=>/^#[0-9a-f]{6}$/i.test(hex));
-        resolve({ok:true, status:200, data:xhr.response, palette});
+        resolve({ok:true, status:200, data:xhr.response, palette, mode:xhr.getResponseHeader('X-Trace-Mode')});
         return;
       }
       let data = {};
@@ -460,6 +473,7 @@
       dl.href = job.output.download_url;
       dl.setAttribute('download', job.output.name || '');
       dl.hidden = false;
+      syncOutputs();
       svgUrl = job.output.view_url;
       if (wireUrl) { URL.revokeObjectURL(wireUrl); wireUrl = ''; }
       try {
@@ -467,7 +481,7 @@
         wireUrl = makeWire(text);
         if (draft && !restoring) {
           resumeTrace = false;
-          vectorData = {id:crypto.randomUUID(),text,width:job.input.width,height:job.input.height,name:job.output.name};
+          vectorData = {id:crypto.randomUUID(),text,width:job.input.width,height:job.input.height,name:job.output.name,mode:detectedMode};
           const settings = currentSettings();
           lastSettings = JSON.stringify(settings);
           save({vector:vectorData,editor:null,settings});
@@ -560,6 +574,7 @@
       if (saved.vector?.text && pendingFile) {
         lastTraceRevision = revision;
         vectorData = saved.vector;
+        detectedMode = vectorData.mode || '';
         const {text,width,height,name} = vectorData;
         const blob = new Blob([text],{type:'image/svg+xml'}), url = URL.createObjectURL(blob);
         await render({status:'completed',input:{width,height},output:{text, name, size_bytes:blob.size, view_url:url, download_url:url}});
@@ -569,7 +584,7 @@
         setStatus('Your image is ready to trace.');
       }
       if (saved.ai && pendingFile && !saved.editor) await openAiTrace(saved.ai);
-      resume = !!(pendingFile && !saved.editor && !saved.ai && saved.settings?.resume && (auto.checked || inspecting()));
+      resume = !!(pendingFile && !saved.editor && !saved.ai && saved.settings?.resume && (presetSel.value==='smart' || auto.checked || inspecting()));
       lastSettings = JSON.stringify(currentSettings());
     } catch (_) {
       setStatus('The tab draft could not be fully restored. You can select an image to continue.','err');

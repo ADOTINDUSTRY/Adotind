@@ -32,7 +32,7 @@ final class StPrep
 
     /**
      * @param array<string,mixed> $s normalised settings
-     * @return array{width:int,height:int,source_width:int,source_height:int,scale:float,key:?string,cutout:bool,colors:int}|null
+     * @return array{width:int,height:int,source_width:int,source_height:int,scale:float,key:?string,cutout:bool,colors:int,settings:array,palette?:array,paper?:?array}|null
      */
     public static function prepare(string $src, string $dest, array $s): ?array
     {
@@ -48,20 +48,45 @@ final class StPrep
         }
         $w = imagesx($img);
         $h = imagesy($img);
+        $smart = ($s['preset'] ?? '') === 'smart';
+        $smartPalette = null;
+        $paper = null;
+        if ($smart) {
+            $sample = self::sample($img);
+            $paper = self::uniformBorder($img);
+            $smartPalette = self::palette($sample['pixels'],(int)$s['colors'],8);
+            if ($paper !== null) {
+                // Keep the actual paper shade so quantizing cannot invent a new border.
+                $distances = array_map(static fn(array $color): int => self::dist($paper,$color),$smartPalette);
+                $smartPalette[array_search(min($distances),$distances,true)] = $paper;
+            }
+            $ink = self::singleInk($smartPalette,$paper,$sample['alpha']);
+            if ($s['colormode'] === 'auto') {
+                $s['colormode'] = $ink === null ? 'color' : 'bw';
+            }
+            if ($s['mode'] === 'auto') {
+                $s['mode'] = $s['colormode'] === 'bw' ? 'precise' : 'spline';
+            }
+            if ($s['colormode'] === 'bw') {
+                $s['preset'] = 'solid';
+                $s['ink_color'] = $s['ink_color'] ?? sprintf('#%02x%02x%02x',...($ink ?? [0,0,0]));
+            }
+        }
         $bw = ($s['colormode'] ?? 'color') === 'bw';
         $pixelMode = ($s['mode'] ?? '') === 'pixel';
         $solid = $bw && ($s['preset'] ?? '') === 'solid';
         if ($solid) {
-            $cutoff = self::solidCoverage($img);
+            $cutoff = self::solidCoverage($img,$paper,$smart && $paper===null && $sample['alpha']);
             $s['threshold'] = max(1, min(254, $cutoff + ($s['threshold'] ?? 128) - 128));
         }
 
-        $sample = $solid ? ['alpha'=>false,'pixels'=>[]] : self::sample($img);
+        $sample = $solid ? ['alpha'=>false,'pixels'=>[]] : ($sample ?? self::sample($img));
         $hasAlpha = $sample['alpha'];
         $lightInk = $bw && ($s['preset'] ?? '') === 'font'
             && self::lightLettering($img, $sample['pixels'], $s['ink'] ?? 'auto');
-        $palette = $bw ? [[0, 0, 0], [255, 255, 255]] : self::palette($sample['pixels'], (int)($s['colors'] ?? 0));
-        $wantKey = $hasAlpha || (!$bw && (int)($s['remove_bg'] ?? 0) > 0);
+        $palette = $bw ? [[0, 0, 0], [255, 255, 255]] : ($smartPalette ?? self::palette($sample['pixels'], (int)($s['colors'] ?? 0)));
+        $removeBackground = (int)($s['remove_bg'] ?? 0) > 0 && (!$smart || $paper !== null);
+        $wantKey = $hasAlpha || (!$bw && $removeBackground);
         $replacement = !$bw && isset($s['replace_from'],$s['replace_to'])
             ? array_values(unpack('Cred/Cgreen/Cblue',hex2bin(substr($s['replace_to'],1)))) : null;
         $key = $wantKey ? self::pickKey($replacement ? [...$palette,$replacement] : $palette) : null;
@@ -89,7 +114,9 @@ final class StPrep
         if (!$pixelMode) {
             $up = min(self::MAX_UPSCALE, $target / max($w, $h));
             if ($solid) $up = min($up,sqrt($maxPx / ($w*$h)));
-            if ($up >= 1.25) {
+            if ($smart && !$lines && $w < 1000) {
+                $scale = min($w < 500 ? 3.0 : 2.0,sqrt($maxPx / ($w*$h)));
+            } elseif ($up >= 1.25) {
                 $scale = $up;
             } elseif ($w * $h > $maxPx) {
                 $scale = sqrt($maxPx / ($w * $h));
@@ -99,7 +126,10 @@ final class StPrep
             // GD's enlargement can replicate source pixels. Interpolate ink
             // coverage at pixel centres before thresholding the smooth edge.
             $sw = max(1,(int)round($w*$scale)); $sh = max(1,(int)round($h*$scale));
-            if ($scale < 1) {
+            if ($smart && $w < 1000 && $scale>1) {
+                $scaled = imagescale($img,$sw,$sh,IMG_BICUBIC_FIXED);
+                if ($scaled !== false) $img = $scaled;
+            } elseif ($scale < 1) {
                 $smaller = imagecreatetruecolor($sw,$sh);
                 imagecopyresampled($smaller,$img,0,0,0,0,$sw,$sh,$w,$h);
                 $img = $smaller;
@@ -112,11 +142,12 @@ final class StPrep
                 return null;
             }
             return ['width'=>$sw,'height'=>$sh,'source_width'=>$w,'source_height'=>$h,
-                'scale'=>$scale,'key'=>null,'cutout'=>false,'colors'=>2];
+                'scale'=>$scale,'key'=>null,'cutout'=>false,'colors'=>2,'settings'=>$s,
+                'paper'=>$smart && !$removeBackground ? $paper : null];
         } elseif ($scale !== 1.0) {
             $sw = max(1, (int)round($w * $scale));
             $sh = max(1, (int)round($h * $scale));
-            $scaled = imagescale($img, $sw, $sh, IMG_BICUBIC);
+            $scaled = imagescale($img, $sw, $sh, $smart ? IMG_BICUBIC_FIXED : IMG_BICUBIC);
             if ($scaled === false) {
                 self::$lastError = sprintf('imagescale %dx%d x%.2f failed', $w, $h, $scale);
                 return null;
@@ -126,8 +157,9 @@ final class StPrep
         $ww = imagesx($img);
         $wh = imagesy($img);
 
-        if (!$pixelMode) {
-            $passes = max(1, (int)round($scale));
+        $jpeg = $smart && (@getimagesize($src)[2] ?? null) === IMAGETYPE_JPEG;
+        if (!$pixelMode && (!$smart || $jpeg)) {
+            $passes = $smart ? ($scale>=2 ? 2 : 1) : max(1, (int)round($scale));
             for ($i = 0; $i < $passes; $i++) {
                 imagefilter($img, IMG_FILTER_GAUSSIAN_BLUR);
             }
@@ -192,8 +224,9 @@ final class StPrep
             $pal = $flat;
         }
 
-        if ($key !== null && !$bw && (int)($s['remove_bg'] ?? 0) > 0) {
-            self::keyBackground($pal, count($entries) - 1, (int)$s['remove_bg'] === 2);
+        if ($key !== null && !$bw && $removeBackground) {
+            self::keyBackground($pal, count($entries) - 1, (int)$s['remove_bg'] === 2,
+                $smart ? array_search($paper,$palette,true) : false);
         }
 
         $paletteHex=array_map(static fn(array $rgb):string => sprintf('#%02x%02x%02x',...$rgb),$palette);
@@ -217,6 +250,7 @@ final class StPrep
             'cutout' => ($hasAlpha || (int)($s['remove_bg'] ?? 0) === 2) && !$bw && $key !== null,
             'colors' => count($palette),
             'palette' => $paletteHex,
+            'settings' => $s,
         ];
     }
 
@@ -282,7 +316,7 @@ final class StPrep
     }
 
     /** Estimate paper colour and return the midpoint between paper and ink. */
-    private static function solidCoverage(\GdImage $img): int
+    private static function solidCoverage(\GdImage $img, ?array $background = null, bool $useAlpha = false): int
     {
         $w = imagesx($img); $h = imagesy($img);
         $bins = []; $transparent = 0;
@@ -302,7 +336,8 @@ final class StPrep
         $r = (int)round($paper[1]/$paper[0]);
         $g = (int)round($paper[2]/$paper[0]);
         $b = (int)round($paper[3]/$paper[0]);
-        $alphaMask = $transparent > 128;
+        if ($background !== null) [$r,$g,$b] = $background;
+        $alphaMask = $useAlpha || $transparent > 128;
         $hist = array_fill(0,256,0);
         imagealphablending($img,false);
         for ($y=0;$y<$h;$y++) for ($x=0;$x<$w;$x++) {
@@ -537,6 +572,43 @@ final class StPrep
         return ['pixels' => $pixels, 'alpha' => $alpha];
     }
 
+    /** Require consistent raw perimeter colours before removing opaque paper. */
+    private static function uniformBorder(\GdImage $img): ?array
+    {
+        $right = imagesx($img)-1;
+        $bottom = imagesy($img)-1;
+        $channels = [[],[],[]];
+        for ($i=0;$i<64;$i++) {
+            $x = (int)round($right*$i/63);
+            $y = (int)round($bottom*$i/63);
+            foreach ([[$x,0],[$x,$bottom],[0,$y],[$right,$y]] as [$bx,$by]) {
+                $pixel = imagecolorat($img,$bx,$by);
+                if (($pixel >> 24) !== 0) continue;
+                foreach ([16,8,0] as $c=>$shift) $channels[$c][] = ($pixel >> $shift)&255;
+            }
+        }
+        $count = count($channels[0]);
+        if ($count<220) return null;
+        $paper = [];
+        foreach ($channels as $values) {
+            sort($values,SORT_NUMERIC);
+            if ($values[(int)floor(($count-1)*.9)]-$values[(int)floor(($count-1)*.1)]>25) return null;
+            $paper[] = $values[intdiv($count,2)];
+        }
+        return $paper;
+    }
+
+    /** The midpoint mask is safe when the palette describes one foreground ink. */
+    private static function singleInk(array $palette, ?array $paper, bool $alpha): ?array
+    {
+        if ($paper === null) {
+            return $alpha && count($palette)===1 ? $palette[0] : null;
+        }
+        // Near-paper shades can come from JPEG ringing rather than a second ink.
+        $inks = array_values(array_filter($palette,static fn(array $color): bool => self::dist($paper,$color)>=900));
+        return count($inks)===1 ? $inks[0] : null;
+    }
+
     /**
      * Dominant colours. $want = 0 picks the count automatically (colours that
      * cover at least 0.4 % of the image and are clearly distinct), otherwise
@@ -545,7 +617,7 @@ final class StPrep
      * @param list<array{int,int,int}> $pixels
      * @return list<array{int,int,int}>
      */
-    private static function palette(array $pixels, int $want): array
+    private static function palette(array $pixels, int $want, int $autoLimit = self::AUTO_MAX_COLORS): array
     {
         if ($pixels === []) {
             return [[0, 0, 0]];
@@ -574,7 +646,7 @@ final class StPrep
         }
         arsort($hist);
         $n = count($pixels);
-        $limit = $want > 0 ? $want : self::AUTO_MAX_COLORS;
+        $limit = $want > 0 ? $want : $autoLimit;
         $minDist = $want > 0 ? max(100, (int)(2500 / max(1, $want / 4))) : 2500;
         $pal = [];
         foreach ($hist as $k => $cnt) {
@@ -666,12 +738,17 @@ final class StPrep
                 $best = $c;
             }
         }
-        return $best;
+        if ($bestD>0) return $best;
+        for ($red=17;$red<255;$red+=7) {
+            $candidate=[$red,43,173];
+            if (!in_array($candidate,$palette,true)) return $candidate;
+        }
+        return [19,223,67];
     }
 
     /** Flood-fill the dominant border colour (if it really is a background) with the key. */
     /** Replace the border background colour with the key: connected areas only, or everywhere. */
-    private static function keyBackground(\GdImage $pal, int $keyIdx, bool $everywhere = false): void
+    private static function keyBackground(\GdImage $pal, int $keyIdx, bool $everywhere = false, int|false $known = false): void
     {
         $w = imagesx($pal);
         $h = imagesy($pal);
@@ -691,8 +768,8 @@ final class StPrep
             $border[$i] = ($border[$i] ?? 0) + 1;
         }
         arsort($border);
-        $bgIdx = (int)array_key_first($border);
-        if ($bgIdx === $keyIdx || $border[$bgIdx] / count($points) < 0.5) {
+        $bgIdx = $known === false ? (int)array_key_first($border) : $known;
+        if ($bgIdx === $keyIdx || ($known === false && $border[$bgIdx] / count($points) < 0.5)) {
             return;
         }
         if ($everywhere) {
