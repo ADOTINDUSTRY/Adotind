@@ -1,0 +1,56 @@
+'use strict';
+const {runTraceBrowser} = require('./helpers/svg_trace_browser.cjs');
+
+async function exercise() {
+  const $ = id => document.getElementById(id);
+  const check = (ok, message) => { if (!ok) throw Error(message); };
+  const until = async (test, message) => {
+    for (let i=0;i<150;i++) {
+      if (test()) return;
+      await new Promise(resolve=>setTimeout(resolve,50));
+    }
+    throw Error(message);
+  };
+  await until(()=>$('ws').dataset.draftReady==='1','Draft did not initialise');
+  const raster=document.createElement('canvas');
+  const files=new DataTransfer();
+  files.items.add(new File([await new Promise(resolve=>raster.toBlob(resolve))],'curved.png',{type:'image/png'}));
+  $('file').files=files.files;
+  $('file').dispatchEvent(new Event('change'));
+  await until(()=>!$('edit').hidden,'No editable result');
+  $('vector-colour-mode').value='custom';
+  $('preview-ink-colour').value='#cc3971';
+  $('preview-ink-colour').dispatchEvent(new Event('input'));
+  $('edit').click();
+  const svg=$('ed-svg'), path=svg.querySelector('.ed-path');
+  check(path.getAttribute('fill')==='#cc3971','Editor lost the chosen vector colour');
+  const click = (target,x,y,ctrlKey=false) => {
+    const p=new DOMPoint(x,y).matrixTransform(svg.getScreenCTM());
+    for (const type of ['pointerdown','pointerup']) {
+      const receiver = type==='pointerdown' ? target : svg;
+      receiver.dispatchEvent(new PointerEvent(type,{bubbles:true,cancelable:true,button:0,ctrlKey,pointerId:1,clientX:p.x,clientY:p.y}));
+    }
+  };
+  click(path,35,40);
+  const anchor=svg.querySelector('.ed-node[data-ni="0"]');
+  check(anchor,'Shape selection did not show anchors');
+  click(anchor,10,20);
+  click(svg,70,30,true);
+  check(svg.querySelectorAll('.ed-box-selected').length===2 && !$('ed-straight').disabled,'Ctrl-click did not add the second anchor');
+  svg.dispatchEvent(new KeyboardEvent('keydown',{key:'s',bubbles:true,cancelable:true}));
+  const straight='M10 20L70 30C90 43 70 73 52 78L11 75L10 20Z';
+  check(path.getAttribute('d')===straight,'S should straighten exactly the selected segment');
+  $('ed-undo').click();
+  check(path.getAttribute('d').startsWith('M10 20C') && svg.querySelectorAll('.ed-box-selected').length===2,'Undo lost the curve or selection');
+  $('ed-straight').click();
+  check(path.getAttribute('d')===straight,'Straighten segment button did not replace the curve');
+  $('ed-apply').click();
+  const downloaded=await (await fetch($('download').href)).text();
+  check(downloaded.includes(straight) && downloaded.includes('fill="#cc3971"'),'Edited download lost geometry or custom colour');
+}
+
+const svg='<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100" viewBox="0 0 100 100">'+
+  '<path d="M10 20C30 11 56 7 70 30C90 43 70 73 52 78L11 75Z" fill="#122047"/></svg>';
+runTraceBrowser(exercise,async()=>({svg,width:100,height:100,duration_ms:20}))
+  .then(()=>console.log('Ctrl-click selection, S, Straighten segment, undo and custom-colour export passed.'))
+  .catch(error=>{console.error(error);process.exitCode=1;});

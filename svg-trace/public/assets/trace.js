@@ -455,7 +455,10 @@
     if (!vectorText || !svgUrl) return;
     release(colouredUrl);
     const custom = vectorColourMode?.value === 'custom';
-    const text = custom ? recolourSvg(vectorText,previewInk.value) : vectorText;
+    const colour = custom ? previewInk.value : null;
+    const applyColour = colour ? text => recolourSvg(text,colour) : null;
+    const text = applyColour ? applyColour(vectorText) : vectorText;
+    ws.dispatchEvent(new CustomEvent('st:vector-paint',{detail:{colour,applyColour}}));
     colouredUrl = custom ? URL.createObjectURL(new Blob([text],{type:'image/svg+xml'})) : '';
     release(wireUrl);
     wireUrl = makeWire(text);

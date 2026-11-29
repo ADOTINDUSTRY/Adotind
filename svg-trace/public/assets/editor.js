@@ -185,11 +185,22 @@
 
   // ---------- state ----------
   let srcText = '', origUrl = '', doc = null, vb = [0, 0, 1, 1], view = [0, 0, 1, 1];
+  let previewInk = null, exportColour = null;
   let paths = [];          // { el, view, subs, editable, removed, dirty }
   let sel = -1;            // selected path index
   let node = null;         // { si, ni }
   let seg = null;          // { si, k }
   let boxMode = false, boxPoints = [], boxNotice = '';
+  const multiSelected = () => boxMode || boxPoints.length>0;
+  function selectedPair() {
+    if (boxPoints.length!==2) return null;
+    const [a,b] = boxPoints;
+    if (a.pi!==b.pi || a.si!==b.si) return null;
+    const contour = paths[a.pi].subs[a.si];
+    if (around(contour,b.ni)[0]===a.ni) return {pi:a.pi,si:a.si,k:a.ni};
+    if (around(contour,a.ni)[0]===b.ni) return {pi:b.pi,si:b.si,k:b.ni};
+    return null;
+  }
   function clearBoxSelection() {
     boxMode = false;
     boxPoints = [];
@@ -199,8 +210,8 @@
   const captureBoxSelection = () => ({boxMode, points:boxPoints.map(p => ({...p}))});
   function restoreBoxSelection(state) {
     clearBoxSelection();
-    if (!state?.boxMode) return;
-    boxMode = true;
+    if (!state) return;
+    boxMode = !!state.boxMode;
     const seen = new Set();
     for (const p of Array.isArray(state.points) ? state.points : []) {
       if (!p || ![p.pi,p.si,p.ni].every(Number.isInteger)) continue;
@@ -269,27 +280,30 @@
     let total = 0;
     paths.forEach((P) => { if (P.editable && !P.removed) P.subs.forEach((s) => { total += s.nodes.length; }); });
     const P = paths[sel];
-    const active = !boxMode && P?.editable && !P.removed;
+    const multiple = multiSelected(), pair = selectedPair();
+    const active = !multiple && P?.editable && !P.removed;
     $('ed-box-select').setAttribute('aria-pressed', String(boxMode));
     svg.classList.toggle('box-selecting',boxMode);
     $('ed-undo').disabled = !undo.length; $('ed-redo').disabled = !redo.length;
     $('ed-add').disabled = !active || !seg;
-    $('ed-delete').disabled = boxMode ? !boxPoints.length : !active || !node || P.subs[node.si].nodes.length <= 2;
-    $('ed-delete').textContent = boxMode ? 'Delete points' : 'Delete point';
+    $('ed-delete').disabled = multiple ? !boxPoints.length : !active || !node || P.subs[node.si].nodes.length <= 2;
+    $('ed-delete').textContent = multiple ? 'Delete points' : 'Delete point';
     $('ed-delete-shape').disabled = $('ed-fit-shape').disabled = !active;
-    $('ed-straight').disabled = $('ed-curve').disabled = !active || !(node || seg);
+    $('ed-curve').disabled = !active || !(node || seg);
+    $('ed-straight').disabled = !pair && $('ed-curve').disabled;
     $('ed-smooth').disabled = !active || !node || around(P.subs[node.si], node.ni).includes(-1);
     pointReview?.renderCanvas();
-    if (boxMode) {
+    if (multiple) {
       drawBoxPoints(pxUnit());
       const count = boxPoints.length;
       info.textContent = (boxNotice ? boxNotice + ' ' : '') + (count
-        ? count + (count === 1 ? ' point selected.' : ' points selected.') + ' Shift-drag to add points.'
-        : 'Drag a box around the points you want to select.');
+        ? count + (count === 1 ? ' point selected. ' : ' points selected. ') +
+          (pair ? 'Press S to straighten the segment.' : 'Ctrl-click to change the selection.')
+        : 'Drag a box or Ctrl-click to select points.');
       return;
     }
     if (!P || P.removed) {
-      info.textContent = `${total.toLocaleString()} points. Click a shape to edit it.`;
+      info.textContent = `${total.toLocaleString()} points. Click a shape to edit it. Ctrl-click to select multiple points.`;
       return;
     }
     const u = pxUnit();
@@ -352,8 +366,9 @@
       const filled = fill !== 'none';
       const view = mk('path', {
         d: editable ? toD(subs) : el.getAttribute('d') || '',
-        fill: filled ? (fill || '#000') : 'none', 'fill-opacity': filled ? 0.18 : 0,
-        stroke: stroke && stroke !== 'none' ? stroke : (filled ? fill || '#000' : '#000'),
+        fill: filled ? (previewInk || fill || '#000') : 'none',
+        'fill-opacity': filled ? (previewInk ? 1 : 0.18) : 0,
+        stroke: previewInk || (stroke && stroke !== 'none' ? stroke : (filled ? fill || '#000' : '#000')),
         'fill-rule': el.getAttribute('fill-rule') || 'nonzero', class: 'ed-path', 'data-pi': pi,
       });
       if (!filled) view.setAttribute('pointer-events', 'all'); // outlines: click inside the shape to pick it
@@ -522,6 +537,10 @@
     srcText = e.detail.text; origUrl = e.detail.original || ''; openBtn.hidden = false;
     if (reviewEntry) reviewEntry.hidden = false;
   });
+  ws.addEventListener('st:vector-paint', ({detail}) => {
+    previewInk = detail.colour;
+    exportColour = detail.applyColour;
+  });
   ws.addEventListener('st:reset', () => { srcText = ''; openBtn.hidden = true; if (reviewEntry) reviewEntry.hidden = true; close(); });
   openBtn.addEventListener('click', open);
   reviewEntry?.addEventListener('click', () => {
@@ -540,7 +559,8 @@
     close();
   });
   $('ed-download').addEventListener('click', () => {
-    const text = result();
+    const svg = result();
+    const text = exportColour ? exportColour(svg) : svg;
     const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob([text], { type: 'image/svg+xml' }));
     a.download = 'traced-edited.svg';
@@ -577,6 +597,16 @@
     return [];
   };
   const makeStraight = () => {
+    const pair = selectedPair();
+    if (pair) {
+      const {pi,si,k} = pair;
+      const segment = paths[pi].subs[si].segs[k];
+      if (segment.t==='L') return;
+      remember(pi);
+      paths[pi].subs[si].segs[k] = {t:'L'};
+      refresh(pi); draw();
+      return;
+    }
     const t = targets();
     if (!t.length) return;
     remember(sel);
@@ -690,7 +720,7 @@
     draw();
   }
   const del = (wholeShape = false) => {
-    if (boxMode) { if (!wholeShape) deleteBoxPoints(); return; }
+    if (multiSelected()) { if (!wholeShape) deleteBoxPoints(); return; }
     const P = cur();
     if (!P || (!wholeShape && (!node || P.subs[node.si].nodes.length <= 2))) return;
     const pi = sel;
@@ -747,7 +777,7 @@
     pointReview = window.createTracePointReview({
       overlay: reviewOverlay, make: mk, pathData: toD, unit: pxUnit, checkpoint:scheduleEditorDraft,
       drawing: () => ({paths, vb, original:origUrl}),
-      boxPoints: () => boxMode ? boxPoints : [],
+      boxPoints: () => boxPoints,
       selection: () => ({pi:sel, si:node?.si ?? seg?.si ?? (paths[sel]?.subs.length === 1 ? 0 : -1),
         focus:node ? {type:'node', index:node.ni} : seg ? {type:'segment', index:seg.k} : null}),
       selectTarget(pi, si, index, segment) {
@@ -835,6 +865,28 @@
   svg.addEventListener('pointerdown', (e) => {
     if (act || (e.button !== 0 && e.button !== 1)) return;
     const t = e.target, q = toSvg(e);
+    if (e.button===0 && (e.ctrlKey || e.metaKey)) {
+      e.preventDefault();
+      svg.focus({preventScroll:true});
+      let closest = null, distance = 8*pxUnit();
+      paths.forEach((path,pi) => {
+        if (!path.editable || path.removed) return;
+        path.subs.forEach((contour,si) => contour.nodes.forEach((p,ni) => {
+          const gap = len(sub(p,q));
+          if (gap<=distance) { closest = {pi,si,ni}; distance = gap; }
+        }));
+      });
+      if (!closest) return;
+      if (!multiSelected() && node && sel>=0) boxPoints.push({pi:sel,...node});
+      const index = boxPoints.findIndex(p=>p.pi===closest.pi && p.si===closest.si && p.ni===closest.ni);
+      if (index<0) boxPoints.push(closest);
+      else boxPoints.splice(index,1);
+      pointReview?.invalidate();
+      sel = -1; node = seg = null; boxNotice = '';
+      draw();
+      return;
+    }
+    if (!boxMode && boxPoints.length) clearBoxSelection();
     try { svg.setPointerCapture(e.pointerId); } catch (_) { /* pointer already gone */ }
     if (boxMode && e.button === 0) {
       svg.focus({preventScroll:true});
@@ -973,14 +1025,14 @@
     if (e.target.matches?.('input:not([type=checkbox]), textarea, select, [contenteditable=true]')) return;
     const key = e.key.toLowerCase(), mod = e.ctrlKey || e.metaKey;
     const command = mod ? (key === 'z' ? (e.shiftKey ? 'redo' : 'undo') : key === 'y' ? 'redo' : null)
-      : ({b:'box-select', s:'smooth', c:'curve', l:'straight', i:'add', f:'fit-shape', '0':'fit',
+      : ({b:'box-select', s:multiSelected() ? 'straight' : 'smooth', c:'curve', l:'straight', i:'add', f:'fit-shape', '0':'fit',
           delete:e.shiftKey ? 'delete-shape' : 'delete', backspace:'delete'})[key];
     if (command) { e.preventDefault(); if (!e.repeat) $('ed-' + command).click(); return; }
     if (mod) return;
     if (key === '?') { e.preventDefault(); $('ed-keys').open = !$('ed-keys').open; return; }
     if (key === 'escape') {
       if ($('ed-keys').open) $('ed-keys').open = false;
-      else if (boxMode) clearBoxSelection();
+      else if (multiSelected()) clearBoxSelection();
       else if (node || seg) node = seg = null;
       else sel = -1;
       draw(); return;

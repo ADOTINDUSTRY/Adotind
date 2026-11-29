@@ -237,7 +237,7 @@ $slider = static function (string $name, array $s): void { ?>
         <button type="button" class="btn btn-sm" id="ed-redo" title="Redo (Ctrl / Cmd + Shift + Z)">Redo</button>
         <button type="button" class="btn btn-sm ed-box-toggle" id="ed-box-select" aria-pressed="false" title="Drag a box around points. Shift-drag adds to the selection (B)">Box select</button>
         <button type="button" class="btn btn-sm" id="ed-add" title="Insert a point on the selected segment (I)">Add point</button>
-        <button type="button" class="btn btn-sm" id="ed-straight" title="Straighten the selected segment or point (L)">Straight</button>
+        <button type="button" class="btn btn-sm" id="ed-straight" title="Straighten a segment or the edge between two adjacent points (S or L)">Straighten segment</button>
         <button type="button" class="btn btn-sm" id="ed-curve" title="Convert to a Bézier curve (C)">Curve</button>
         <button type="button" class="btn btn-sm" id="ed-smooth" title="Smooth the selected point (S)">Smooth</button>
         <button type="button" class="btn btn-sm" id="ed-delete" title="Remove the selected point (Delete or Backspace)">Delete point</button>
@@ -321,7 +321,9 @@ $slider = static function (string $name, array $s): void { ?>
       <details class="ed-keys" id="ed-keys">
         <summary>Keyboard shortcuts <kbd>?</kbd></summary>
         <dl>
-          <dt>S / C / L</dt><dd>Smooth point / convert to curve / straighten</dd>
+          <dt>Ctrl / Cmd + click</dt><dd>Add or remove a point from the selection</dd>
+          <dt>S</dt><dd>Straighten the segment between two adjacent points, or smooth one point</dd>
+          <dt>C / L</dt><dd>Convert to curve / straighten</dd>
           <dt>I</dt><dd>Insert a point where you selected a segment</dd>
           <dt>B</dt><dd>Box select points. Shift-drag to add another area</dd>
           <dt>Delete / Backspace</dt><dd>Remove the selected points</dd>
