@@ -12,10 +12,43 @@ function quote_svg_trace_root(): string
 
 function quote_svg_trace_json(int $status, array $data): never
 {
+    if (!empty($GLOBALS['quote_trace_stream'])) {
+        quote_svg_trace_event(['result'=>$data,'status'=>$status]);
+        $GLOBALS['quote_trace_stream'] = false;
+        exit;
+    }
     http_response_code($status);
     header('Content-Type: application/json; charset=utf-8');
     echo json_encode($data, JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE);
     exit;
+}
+
+function quote_svg_trace_event(array $event): void
+{
+    if (empty($GLOBALS['quote_trace_stream'])) return;
+    echo json_encode($event, JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE), "\n";
+    flush();
+}
+
+function quote_svg_trace_start_stream(): void
+{
+    if (($_SERVER['HTTP_X_TRACE_PROGRESS'] ?? '') !== '1') return;
+    $GLOBALS['quote_trace_stream'] = true;
+    header('Content-Type: application/x-ndjson; charset=utf-8');
+    header('X-Accel-Buffering: no');
+    while (ob_get_level()>0 && ob_end_flush()) {}
+    // Send an initial record large enough for proxies that buffer small writes.
+    echo str_repeat(' ',4096), "\n";
+    $reserve = str_repeat(' ',65536);
+    register_shutdown_function(static function () use (&$reserve): void {
+        $reserve = '';
+        if (empty($GLOBALS['quote_trace_stream']) || connection_aborted()) return;
+        $error=error_get_last();
+        $message = str_contains($error['message'] ?? '', 'Allowed memory size')
+            ? 'This artwork exceeded the tracing memory limit. Try Auto or more noise cleanup.'
+            : 'The server stopped during this step. Try again with Auto or a smaller image.';
+        quote_svg_trace_event(['result'=>['error'=>$message],'status'=>500]);
+    });
 }
 
 function quote_svg_trace_dispatch(string $path): never
@@ -77,7 +110,7 @@ function quote_svg_trace_dispatch(string $path): never
 function quote_svg_trace_upload(): never
 {
     $file = $_FILES['image'] ?? [];
-    if (($file['error'] ?? null) === UPLOAD_ERR_INI_SIZE || ($file['size'] ?? 0) > QUOTE_TRACE_MAX_BYTES) {
+    if (in_array($file['error'] ?? null,[UPLOAD_ERR_INI_SIZE,UPLOAD_ERR_FORM_SIZE],true) || ($file['size'] ?? 0) > QUOTE_TRACE_MAX_BYTES) {
         quote_svg_trace_json(413, ['error'=>'Choose a logo up to 8 MB.']);
     }
     if (($file['error'] ?? null) !== UPLOAD_ERR_OK || !is_uploaded_file($file['tmp_name'])) {
@@ -107,17 +140,26 @@ function quote_svg_trace_upload(): never
     try {
         $started = hrtime(true);
         $settings = StEngine::normaliseSettings($_POST);
+        quote_svg_trace_start_stream();
+        quote_svg_trace_event(['step'=>sprintf('File accepted · %s × %s px',$size[0],$size[1])]);
+        quote_svg_trace_event(['step'=>'Preparing bitmap and cleaning edges']);
         $prep = StPrep::prepare($source, $png, $settings);
         if (!$prep) quote_svg_trace_json(422, ['error'=>'Could not read the artwork. Try exporting it as PNG.']);
         if (($_POST['intent'] ?? '')==='bitmap') {
+            quote_svg_trace_event(['step'=>'Building bitmap preview']);
             quote_svg_trace_bitmap($png,$prep['settings'] ?? $settings,$prep);
         }
-        $result = StConversion::tracePrepared($png, $svg, $prep, $settings, 35, 768, StConfig::load());
+        quote_svg_trace_event(['step'=>'Tracing shapes and fitting curves']);
+        $result = StConversion::tracePrepared($png, $svg, $prep, $settings, 35, 768, StConfig::load(),
+            static fn(string $step) => quote_svg_trace_event(['step'=>$step]));
         if (!$result['ok']) {
             error_log('SVG trace engine: ' . substr($result['log'], 0, 400));
-            quote_svg_trace_json(422, ['error'=>'Could not trace this logo with those settings. Try fewer colours or a smaller image.']);
+            quote_svg_trace_json(422, ['error'=>$result['timed_out']
+                ? 'Tracing took too long. Try a smaller crop or more noise cleanup.'
+                : 'Could not trace this logo with those settings. Try fewer colours or a smaller image.']);
         }
         if (filesize($svg) > 8 * 1024 * 1024) quote_svg_trace_json(422, ['error'=>'This result is too large to edit. Choose fewer colours or increase Remove specks.']);
+        quote_svg_trace_event(['step'=>'Optimizing and checking the SVG']);
         $art = StConversion::readSvg($svg, $prep, $settings);
         if (!$art || !str_contains($art, '<path')) quote_svg_trace_json(422, ['error'=>'No curves were found. Adjust the background or threshold and convert again.']);
         quote_svg_trace_json(200, ['svg'=>$art, 'width'=>$prep['source_width'], 'height'=>$prep['source_height'],
@@ -146,6 +188,14 @@ function quote_svg_trace_bitmap(string $png,array $settings,array $prep): never
         $image=$palette;
     } elseif ($prep['key']!==null) {
         imagecolortransparent($image,hexdec(substr($prep['key'],1)));
+    }
+    if (!empty($GLOBALS['quote_trace_stream'])) {
+        ob_start();
+        $ok=imagepng($image,null,3);
+        $bytes=ob_get_clean();
+        if (!$ok || !$bytes) quote_svg_trace_json(500,['error'=>'Could not encode the bitmap preview.']);
+        quote_svg_trace_json(200,['bitmap'=>base64_encode($bytes),'mode'=>$settings['colormode'],
+            'palette'=>$prep['palette'] ?? []]);
     }
     header('Content-Type: image/png');
     header('X-Trace-Bitmap-Engine: '.($prep['bitmap_engine'] ?? 'gd'));

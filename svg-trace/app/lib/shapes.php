@@ -23,6 +23,8 @@ declare(strict_types=1);
 
 final class StShapes
 {
+    public static bool $tooComplex = false;
+
     /**
      * @param array<string,mixed> $s normalised settings
      * @param float $scale how much prep enlarged the image (affects blur width)
@@ -30,6 +32,7 @@ final class StShapes
      */
     public static function trace(string $png, ?string $keyHex, array $s, float $scale = 1.0): ?array
     {
+        self::$tooComplex = false;
         $img = @imagecreatefrompng($png);
         if (!$img) {
             return null;
@@ -46,6 +49,7 @@ final class StShapes
         $W = $w + 2;
         $pad = str_repeat("\0", $W);
         $rows = [$pad];
+        $edges = 0;
         for ($y = 0; $y < $h; $y++) {
             $row = "\0";
             for ($x = 0; $x < $w; $x++) {
@@ -53,7 +57,14 @@ final class StShapes
                 $ink = $bw ? (($c >> 16) + (($c >> 8) & 255) + ($c & 255)) < 384 : $c !== $key;
                 $row .= $ink ? "\1" : "\0";
             }
-            $rows[] = $row . "\0";
+            $row .= "\0";
+            $edges += substr_count($row ^ $rows[$y],"\1");
+            $edges += substr_count($row ^ ("\0" . substr($row,0,-1)),"\1");
+            if ($edges>120_000) {
+                self::$tooComplex = true;
+                return null;
+            }
+            $rows[] = $row;
         }
         $rows[] = $pad;
         $coverage = ($s['preset'] ?? '') === 'solid' && $bw ? $img : null;

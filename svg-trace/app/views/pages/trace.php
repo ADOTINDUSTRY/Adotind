@@ -57,6 +57,11 @@ $slider = static function (string $name, array $s): void { ?>
       </label>
 
       <?php if ($privateTrace): ?>
+      <button type="button" id="trace-reset" class="btn btn-sm ws-go" disabled>Start over</button>
+      <section class="trace-activity" id="trace-activity" aria-labelledby="trace-activity-title" hidden>
+        <h2 id="trace-activity-title">Progress</h2>
+        <ol id="trace-log" role="log" aria-label="Trace progress" tabindex="0"></ol>
+      </section>
       <button type="button" id="edit-bitmap" class="btn ws-go" aria-controls="bitmap-tools" aria-expanded="false">Edit bitmap first</button>
       <fieldset class="bitmap-tools" id="bitmap-tools" hidden>
         <legend>Bitmap adjustments</legend>

@@ -27,12 +27,14 @@
   const exts = JSON.parse(ws.dataset.exts || '[]');
   const previewable = JSON.parse(ws.dataset.preview || '[]');
   const progress = $('progress');
+  const log = $('trace-log'), reset = $('trace-reset');
   const extOf = (name) => (name.split('.').pop() || '').toLowerCase();
   const fmtSize = (n) => n >= 1073741824 ? +(n / 1073741824).toFixed(1) + ' GB' : +(n / 1048576).toFixed(1) + ' MB';
 
   let pendingFile = null;   // chosen but not uploaded yet
   let sourceFileId = null;  // uploaded original, reused for re-traces
   let busy = false;
+  let activeUpload = null, artworkSession = 0;
   let preparingBitmap = false;
   let again = false;        // settings changed while a trace was running
   let pollTimer = null, autoTimer = null;
@@ -64,7 +66,22 @@
     statusEl.className = 'ws-status' + (kind ? ' ' + kind : '');
   };
   const fmtBytes = (n) => n < 1024 ? n + ' B' : n < 1048576 ? (n / 1024).toFixed(1) + ' KB' : (n / 1048576).toFixed(2) + ' MB';
-  const refreshGo = () => { go.disabled = (busy && !preparingBitmap) || (!pendingFile && !sourceFileId); };
+  const refreshGo = () => {
+    go.disabled = (busy && !preparingBitmap) || (!pendingFile && !sourceFileId);
+    if (reset) reset.disabled = !pendingFile && !log.children.length && !editingBitmap();
+  };
+  function addLog(message, error = false) {
+    if (!log || log.lastElementChild?.textContent===message) return;
+    const row = document.createElement('li');
+    row.textContent = message;
+    if (error) row.className = 'err';
+    log.append(row);
+    if (log.children.length>80) log.firstElementChild.remove();
+    $('trace-activity').hidden = false;
+    log.scrollTop = log.scrollHeight;
+    refreshGo();
+    saveSettings();
+  }
   const aiTrace = $('ai-trace');
   async function openAiTrace(saved) {
     const file = pendingFile;
@@ -207,6 +224,56 @@
     } else if (bitmapTab && (!auto.checked || editingBitmap())) bitmapTab.click();
     else if (auto.checked) convert();
   };
+  const freshDropLabel = $('drop-label').textContent;
+  reset?.addEventListener('click', () => {
+    artworkSession++;
+    revision++;
+    again = false;
+    activeUpload?.abort();
+    clearTimeout(autoTimer);
+    clearTimeout(pollTimer);
+    pendingFile = null;
+    sourceFileId = null;
+    busy = preparingBitmap = resumeTrace = false;
+    vectorData = null;
+    bitmapRevision = lastTraceRevision = -1;
+    detectedMode = '';
+    fileInput.value = '';
+    release(sourceUrl); release(bitmapUrl);
+    sourceUrl = bitmapUrl = '';
+    imgO.removeAttribute('src');
+    imgBitmap.removeAttribute('src');
+    clearVector();
+    $('drop-label').textContent = freshDropLabel;
+    progress.hidden = true;
+    figV.classList.remove('updating');
+    view.hidden = true;
+    log.replaceChildren();
+    $('trace-activity').hidden = true;
+    presetSel.value = 'smart';
+    ws.querySelector('[name="cleanup"]').value = '50';
+    ws.querySelector('[name="sharpen"]').value = '0';
+    ws.querySelector('[name="ink_color"]').value = '#000000';
+    ws.querySelector('[name="replace_to"]').value = '#1465ba';
+    ws.querySelector('[name="replace_from"]').replaceChildren(new Option('Keep original colours',''));
+    auto.checked = wire.checked = false;
+    $('compare-opacity').value = '90';
+    $('compare-points').checked = true;
+    applyOverlayDisplay();
+    $('swipe').value = '50';
+    $('swipe').dispatchEvent(new Event('input'));
+    ws.querySelector('.adv').open = false;
+    if (aiTrace) aiTrace.disabled = true;
+    ws.querySelector('[data-show="split"]').click();
+    zoom.fit();
+    applyPreset('smart');
+    setStatus('Choose an image to begin.');
+    refreshGo();
+    const settings = currentSettings();
+    lastSettings = JSON.stringify(settings);
+    save({source:null,vector:null,editor:null,ai:null,settings});
+    draft?.journal();
+  });
   fileInput.addEventListener('change', () => choose(fileInput.files[0]));
   function keepCurrentDrawing() {
     // Work on the visible SVG when an automatic re-trace is still pending.
@@ -226,6 +293,7 @@
     ws.querySelectorAll('.ws-tabs button').forEach((x) => x.classList.toggle('on', x === b));
     canvas.className = 'ws-canvas ' + b.dataset.show;
     syncOutputs();
+    refreshGo();
     if ($('compare-tools')) $('compare-tools').hidden = !inspecting();
     if ($('result-caption')) $('result-caption').textContent = editingBitmap() ? 'Prepared bitmap' : 'Vector (SVG)';
     if (editingBitmap() && pendingFile && bitmapRevision !== revision && !restoring) convert('bitmap');
@@ -380,10 +448,14 @@
     busy = true; preparingBitmap = bitmap; again = false; refreshGo();
     resumeTrace = !bitmap; saveSettings();
     const submittedRevision = revision;
+    const submittedSession = artworkSession;
+    const isCurrent = () => submittedSession===artworkSession && (!convertUrl || submittedRevision===revision);
     figV.classList.add('updating');
     setStatus(pendingFile ? 'Uploading artwork…' : 'Starting trace…','working');
+    addLog(bitmap ? 'Uploading image for bitmap preview' : 'Uploading image for tracing');
     try {
-      const res = await send(fd, !!pendingFile, bitmap);
+      const res = await send(fd, !!pendingFile, bitmap, isCurrent);
+      if (submittedSession!==artworkSession) return;
       const data = res.data;
       if (convertUrl && submittedRevision !== revision) { finish(); return; }
       if (bitmap && res.ok) {
@@ -399,11 +471,13 @@
           if (res.palette.includes(selected)) colours.value=selected;
         }
         if (editingBitmap()) setStatus('Bitmap ready. Adjust the image or trace it to SVG.','ok');
+        addLog('Bitmap preview ready');
         zoom.layout();
         finish();
         return;
       }
-      if (!res.ok || !(convertUrl ? data.svg : data.job)) throw new Error(data.error || (res.status === 413 ? 'This file is too large for the server.' : 'Upload failed (' + res.status + ').'));
+      if (!res.ok || !(convertUrl ? data.svg : data.job)) throw new Error(data.error ||
+        (res.status === 413 ? 'This file is too large for the server.' : 'The server stopped before returning a result (' + res.status + ').'));
       if (convertUrl) {
         detectedMode = data.mode || '';
         if (editingBitmap() && again!=='bitmap') ws.querySelector('[data-show="split"]').click();
@@ -413,6 +487,8 @@
         lastTraceRevision = submittedRevision;
         await render({ status: 'completed', duration_ms: data.duration_ms, input: data,
           output: { text: data.svg, view_url: url, download_url: url, name: pendingFile.name.replace(/\.[^.]+$/, '') + '.svg', size_bytes: blob.size } });
+        if (submittedSession!==artworkSession) return;
+        addLog('SVG ready to download');
         finish();
         return;
       }
@@ -421,8 +497,9 @@
       sourceFileId = data.job.input.file_id;
       track(data.job);
     } catch (err) {
+      if (submittedSession!==artworkSession) return;
       if (!convertUrl || submittedRevision === revision) {
-        setStatus(err.message, 'err'); resumeTrace = false; saveSettings();
+        setStatus(err.message, 'err'); resumeTrace = false; addLog(err.message,true); saveSettings();
       }
       finish();
     }
@@ -430,34 +507,87 @@
   go.addEventListener('click', convert);
 
   // XMLHttpRequest instead of fetch so large uploads can show progress.
-  const send = (fd, withProgress, bitmap) => new Promise((resolve, reject) => {
+  const send = (fd, withProgress, bitmap, isCurrent) => new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     xhr.open('POST', convertUrl || base + '/api/jobs');
+    activeUpload = xhr;
     xhr.withCredentials = true;
-    if (bitmap) xhr.responseType = 'blob';
     xhr.setRequestHeader('X-CSRF-Token', csrf);
+    if (log) xhr.setRequestHeader('X-Trace-Progress','1');
+    let streamed = false, readUntil = 0, result = null;
+    xhr.onreadystatechange = () => {
+      if (xhr.readyState!==2) return;
+      const type = xhr.getResponseHeader('Content-Type') || '';
+      streamed = type.startsWith('application/x-ndjson');
+      if (bitmap && type.startsWith('image/png')) xhr.responseType = 'blob';
+    };
+    const readEvents = () => {
+      if (!streamed || !isCurrent()) return;
+      const text = xhr.responseText;
+      const end = text.lastIndexOf('\n');
+      if (end<readUntil) return;
+      for (const line of text.slice(readUntil,end).split('\n')) {
+        if (!line.trim()) continue;
+        try {
+          const event = JSON.parse(line);
+          if (event.step) {
+            addLog(event.step);
+            setStatus(event.step+'…','working');
+          }
+          if (event.result) result = event;
+        } catch (_) { /* A truncated response is reported if the result never arrives. */ }
+      }
+      readUntil = end+1;
+    };
+    xhr.onprogress = readEvents;
     const bar = progress.firstElementChild;
     if (withProgress) {
       xhr.upload.onprogress = (e) => {
+        if (!isCurrent()) return;
         if (!e.lengthComputable) return;
         const pc = Math.round(e.loaded / e.total * 100);
         progress.hidden = false;
         bar.style.width = pc + '%';
         setStatus(pc < 100 ? `Uploading… ${pc}% of ${fmtSize(e.total)}` : bitmap ? 'Preparing bitmap…' : 'Cleaning artwork and fitting curves…','working');
       };
+      xhr.upload.onload = () => {
+        if (!isCurrent()) return;
+        addLog('Upload sent · waiting for the server');
+        setStatus('Waiting for the server…','working');
+      };
     }
     xhr.onload = async () => {
-      progress.hidden = true;
-      if (bitmap && xhr.status === 200 && xhr.response.type === 'image/png') {
+      if (isCurrent()) progress.hidden = true;
+      if (streamed) {
+        readEvents();
+        const status = result?.status ?? (xhr.status>=400 ? xhr.status : 502);
+        const data = result?.result ?? {error:'The server connection ended before this step finished.'};
+        if (bitmap && data.bitmap) {
+          try {
+            const bytes = Uint8Array.from(atob(data.bitmap),char=>char.charCodeAt(0));
+            resolve({ok:true,status,data:new Blob([bytes],{type:'image/png'}),mode:data.mode,palette:data.palette});
+          } catch (_) { reject(new Error('The server returned an invalid bitmap preview.')); }
+        } else resolve({ok:status<400,status,data});
+        return;
+      }
+      if (bitmap && xhr.status === 200 && xhr.response instanceof Blob) {
         const palette=(xhr.getResponseHeader('X-Trace-Palette') || '').split(',').filter(hex=>/^#[0-9a-f]{6}$/i.test(hex));
         resolve({ok:true, status:200, data:xhr.response, palette, mode:xhr.getResponseHeader('X-Trace-Mode')});
         return;
       }
       let data = {};
-      try { data = JSON.parse(bitmap ? await xhr.response.text() : xhr.responseText); } catch (_) { /* not JSON */ }
+      try { data = JSON.parse(xhr.responseText); } catch (_) { /* not JSON */ }
       resolve({ ok: !bitmap && xhr.status >= 200 && xhr.status < 300, status: xhr.status, data });
     };
-    xhr.onerror = () => { progress.hidden = true; reject(new Error('The upload failed. Check your connection and try again.')); };
+    xhr.onerror = () => {
+      readEvents();
+      if (isCurrent()) progress.hidden = true;
+      reject(new Error(result?.result.error || 'The connection ended during this step. Try again.'));
+    };
+    xhr.onabort = () => reject(new Error('Trace cancelled.'));
+    xhr.onloadend = () => {
+      if (activeUpload===xhr) activeUpload=null;
+    };
     xhr.send(fd);
   });
 
@@ -539,7 +669,7 @@
     return {preset:presetSel.value, inputs, auto:auto.checked, wire:wire.checked,
       advanced:!!ws.querySelector('.adv')?.open, mode:ws.querySelector('.ws-tabs .on')?.dataset.show,
       swipe:$('swipe').value, opacity:$('compare-opacity')?.value, points:$('compare-points')?.checked,
-      zoom:zoom.snapshot(), resume:resumeTrace};
+      zoom:zoom.snapshot(), resume:resumeTrace, progress:log ? Array.from(log.children,row=>[row.textContent,row.classList.contains('err')]) : undefined};
   }
   function saveSettings() {
     clearTimeout(settingsTimer);
@@ -554,6 +684,9 @@
   }
   function restoreSettings(s) {
     if (!s) return;
+    if (log && Array.isArray(s.progress)) {
+      for (const [message,error] of s.progress.slice(-80)) addLog(message,error);
+    }
     if (presets[s.preset]) { presetSel.value = s.preset; applyPreset(s.preset); }
     fields().forEach(el => {
       if (!(el.name in (s.inputs || {}))) return;

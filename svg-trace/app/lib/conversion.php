@@ -9,7 +9,7 @@ require_once __DIR__ . '/shapes.php';
 
 final class StConversion
 {
-    public static function tracePrepared(string $tmpPng, string $tmpSvg, array $prep, array $settings, int $timeout, int $memMb, StConfig $config): array
+    public static function tracePrepared(string $tmpPng, string $tmpSvg, array $prep, array $settings, int $timeout, int $memMb, StConfig $config, ?callable $progress = null): array
     {
         $settings = $prep['settings'] ?? $settings;
         // Speckle size is chosen in original pixels and the tracer sees the scaled
@@ -37,6 +37,12 @@ final class StConversion
         } elseif (($settings['mode'] ?? '') === 'precise') {
             $t0 = hrtime(true);
             $sh = StShapes::trace($tmpPng, $prep['key'], $engineSettings, (float)$prep['scale']);
+            if (!$sh && StShapes::$tooComplex) {
+                if ($progress) $progress('Dense edges detected · switching to VTracer');
+                $engineSettings['mode'] = 'spline';
+                $engineSettings['filter_speckle'] = max(4,$engineSettings['filter_speckle']);
+                return StEngine::run($tmpPng,$tmpSvg,$engineSettings,$timeout,$memMb,$config);
+            }
             $r = ['ok' => $sh !== null, 'exit_code' => $sh !== null ? 0 : 1, 'timed_out' => false,
                   'ms' => (int)((hrtime(true) - $t0) / 1e6), 'log' => $sh !== null ? $sh['paths'] . ' shapes' : 'shape tracing failed'];
             if ($sh !== null) {
@@ -58,7 +64,7 @@ final class StConversion
             && isset($settings['ink_color'])) {
             $raw=preg_replace('/(fill|stroke)="(?:#000000|#000|black)"/i','$1="'.$settings['ink_color'].'"',$raw);
         }
-        if ($prep['key'] !== null && $output !== 'centerline' && ($settings['mode'] ?? '') !== 'precise') {
+        if ($prep['key'] !== null && $output !== 'centerline') {
             $raw = StPrep::removeKey($raw, $prep['key']);
         }
         if ($output === 'outline') {

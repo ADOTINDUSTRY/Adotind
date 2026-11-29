@@ -169,7 +169,16 @@ try {
     if (substr_count($result,'<path')!==1 || str_contains($result,'M1 1L1 1')) {
         throw new RuntimeException('SVG optimization must remove coincident paths and zero-length steps.');
     }
-    echo "Manual and smart tracing, JPEG specks, corners, counters, colour quantization and SVG optimization passed.\n";
+    // A raster full of one-pixel edges must reach the fallback before PHP allocates the edge graph.
+    $image=imagecreatetruecolor(420,420);
+    for ($y=0;$y<420;$y++) {
+        for ($x=$y%2;$x<420;$x+=2) imagesetpixel($image,$x,$y,0xffffff);
+    }
+    imagepng($image,$png);
+    if (StShapes::trace($png,null,['colormode'=>'bw','preset'=>'solid'])!==null || !StShapes::$tooComplex) {
+        throw new RuntimeException('Dense raster bypassed the precise tracer complexity limit.');
+    }
+    echo "Manual and smart tracing, JPEG specks, corners, counters, colour quantization, SVG optimization and the edge budget passed.\n";
 } finally {
     foreach ([$source, $png, $svg] as $path) if (is_file($path)) unlink($path);
     rmdir($dir);

@@ -53,7 +53,7 @@
     function journal() {
       if (!tab || !ready || !Object.keys(uncommitted).length) return;
       const parts = {...uncommitted};
-      delete parts.source; // image blobs are written directly on upload
+      if (parts.source?.value!==null) delete parts.source; // only journal a cleared source, never a file blob
       try {
         sessionStorage.setItem(prefix+'journal', JSON.stringify({
           tab, source:latest.source?.value?.id, vector:latest.vector?.value?.id, parts,
@@ -119,6 +119,11 @@
         await finished;
         let recovery;
         try { recovery = JSON.parse(sessionStorage.getItem(prefix+'journal')); } catch (_) { /* no journal */ }
+        const clearedSource = recovery?.parts?.source;
+        if (recovery?.tab===tab && clearedSource?.value===null && clearedSource.version>(saved.source?.version || 0)) {
+          saved.source = clearedSource;
+          if (!uncommitted.source) uncommitted.source = clearedSource;
+        }
         if (recovery?.tab === tab && saved.source?.value?.id === recovery.source && recovery.parts) {
           for (const k of ['settings','vector','editor','ai']) {
             const r = recovery.parts[k];
