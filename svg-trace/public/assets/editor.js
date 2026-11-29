@@ -196,7 +196,7 @@
   // ---------- state ----------
   let srcText = '', origUrl = '', doc = null, vb = [0, 0, 1, 1], view = [0, 0, 1, 1];
   let previewInk = null, exportColour = null;
-  let linesOnly = false;
+  let linesOnly = false, watchingReview = false;
   let paths = [];          // { el, view, subs, editable, removed, dirty }
   let sel = -1;            // selected path index
   let node = null;         // { si, ni }
@@ -317,8 +317,9 @@
     $('ed-lines-only').setAttribute('aria-pressed',String(value));
   }
   function showOriginal() {
-    svg.classList.toggle('showing-original',showOrig.checked);
-    gImg.style.display = showOrig.checked ? '' : 'none';
+    const visible = showOrig.checked || watchingReview;
+    svg.classList.toggle('showing-original',visible);
+    gImg.style.display = visible ? '' : 'none';
   }
 
   // ---------- drawing ----------
@@ -879,6 +880,21 @@
         indexes.forEach(refresh);
         node = seg = null;
         draw();
+      },
+      beginWatch() {
+        watchingReview = true;
+        svg.classList.add('watching-review');
+        showOriginal();
+        return () => {
+          watchingReview = false;
+          svg.classList.remove('watching-review');
+          showOriginal();
+        };
+      },
+      showReviewFrame(frame) {
+        if (frame.length!==4 || !frame.every(Number.isFinite) || frame[2]<=0 || frame[3]<=0) return;
+        view = frame;
+        setView();
       },
       focusPoint(point) {
         const m = svg.getScreenCTM();

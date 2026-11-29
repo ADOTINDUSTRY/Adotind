@@ -68,7 +68,7 @@
     const geometry = window.SvgTraceRefine;
     let targets = [], pending = [], cursor = 0, flight, appliedCount = 0, skippedCount = 0;
     let baseMessage = '', referenceKey, referencePromise, reference, detailMode = 'after';
-    let nearbyContours;
+    let nearbyContours, playback = null;
 
     async function referenceFor(original,vb) {
       if (!original) return null;
@@ -84,6 +84,7 @@
     }
 
     function clear() {
+      stopPlayback();
       if (flight) flight.abort();
       flight = null;
       targets = []; pending = []; cursor = appliedCount = skippedCount = 0; baseMessage = '';
@@ -96,21 +97,28 @@
         choice.disabled = choice.value === 'contour' ? selected.si < 0 : choice.value === 'point' && !selected.focus;
       }
       const ready = !scope.selectedOptions[0]?.disabled;
-      $('run').disabled = !!flight || !ready;
-      $('local').disabled = !ready;
-      $('review').hidden = !pending.length;
-      $('prev').disabled = cursor === 0;
-      $('next').disabled = cursor >= pending.length - 1;
+      $('run').disabled = !!flight || !!playback || !ready;
+      $('local').disabled = !!playback || !ready;
+      $('review').hidden = !pending.length && !playback;
+      $('prev').disabled = !!playback || cursor === 0;
+      $('next').disabled = !!playback || cursor >= pending.length - 1;
+      $('apply').disabled = $('skip').disabled = $('all').disabled = !!playback || !pending.length;
+      $('watch').textContent = playback ? (playback.paused ? 'Resume' : 'Pause') : 'Watch edits';
+      $('stop').hidden = !playback;
     }
+    const activeItem = () => playback?.item || pending[cursor];
     function renderPanel() {
       updateControls();
       const counter = [];
       if (appliedCount) counter.push(appliedCount + ' applied');
       if (skippedCount) counter.push(skippedCount + ' skipped');
-      status.textContent = [baseMessage, counter.join(' · ')].filter(Boolean).join(' ');
-      const item = pending[cursor];
+      const watchMessage = playback && (playback.paused ? 'Paused' : playback.phase==='preview' ? 'Previewing edit' :
+        playback.applied ? 'Edit applied' : 'Edit skipped');
+      status.textContent = [watchMessage,baseMessage,counter.join(' · ')].filter(Boolean).join(' · ');
+      const item = activeItem();
       if (item) {
-        $('count').textContent = (cursor + 1) + ' of ' + pending.length + ' remaining';
+        $('count').textContent = playback ? 'Edit ' + playback.step + ' · ' + pending.length + ' remaining' :
+          (cursor + 1) + ' of ' + pending.length + ' remaining';
         $('reason').textContent = labels[item.action] + ' · Shape ' + (item.target.pi+1) + ', contour ' + (item.target.si+1) +
           ', ' + (isSegment(item.action) ? 'segment ' : 'point ') + (item.index+1) + '. ' + item.reason;
       }
@@ -160,12 +168,15 @@
     function renderCanvas() {
       const layer = editor.overlay;
       layer.replaceChildren();
-      layer.classList.toggle('has-review',!panel.hidden && !!pending[cursor]);
+      layer.classList.toggle('has-review',!panel.hidden && !!activeItem());
       if (panel.hidden) return;
       updateControls();
-      const active = pending[cursor];
+      const active = activeItem();
       if (!active) return;
-      for (const [shape,style] of [[active.before,'ed-refine-original'],[active.after,'ed-refine-proposed']]) {
+      const overlays = playback?.phase==='applied'
+        ? (playback.applied ? [[active.after,'ed-refine-proposed']] : [[active.before,'ed-refine-original']])
+        : [[active.before,'ed-refine-original'],[active.after,'ed-refine-proposed']];
+      for (const [shape,style] of overlays) {
         layer.append(editor.make('path', {d:editor.pathData([shape]),class:style,'pointer-events':'none',fill:'none'}));
       }
       const u = editor.unit(), stride = Math.max(1,Math.ceil(pending.length / 160));
@@ -179,7 +190,7 @@
         });
         layer.append(marker);
       }
-      for (let i=0;i<pending.length;i+=stride) if (i!==cursor) mark(pending[i],i,false);
+      if (!playback) for (let i=0;i<pending.length;i+=stride) if (i!==cursor) mark(pending[i],i,false);
       mark(active,cursor,true);
     }
     function choose(index) {
@@ -399,8 +410,9 @@
         } else finishReview((completed ? 'Reviewed '+completed+' of '+totalBatches+' parts. ' : '') + error.message);
       }
     }
-    function apply(items) {
-      if (!items.length) return;
+    function apply(items, advance = true) {
+      if (!items.length) return 0;
+      const previousCount = appliedCount;
       const updates = [];
       let conflicts = 0;
       const touched = new Set(items.map(item => item.target));
@@ -423,7 +435,58 @@
       pending = targets.flatMap(target => target.suggestions);
       baseMessage = pending.length ? '' : 'Review complete.';
       if (conflicts) baseMessage += ' Kept the existing geometry for ' + conflicts + (conflicts === 1 ? ' overlapping edit.' : ' overlapping edits.');
-      choose(cursor);
+      if (advance) choose(cursor);
+      else cursor = Math.max(0,Math.min(cursor,pending.length-1));
+      return appliedCount-previousCount;
+    }
+    function stopPlayback() {
+      if (!playback) return;
+      clearTimeout(playback.timer);
+      const restore = playback.restore;
+      playback = null;
+      restore();
+    }
+    function schedulePlayback() {
+      if (!playback || playback.paused) return;
+      const state = playback;
+      state.timer = setTimeout(() => {
+        if (playback!==state || state.paused) return;
+        if (state.phase==='applied') {
+          previewNext();
+          return;
+        }
+        state.phase = 'applied';
+        state.applied = apply([state.item],false)>0;
+        detailMode = state.applied ? 'after' : 'before';
+        renderPanel();
+        schedulePlayback();
+      },state.phase==='preview' ? 1800 : 900);
+    }
+    function previewNext() {
+      if (!pending.length) {
+        stopPlayback();
+        renderPanel();
+        return;
+      }
+      playback.item = pending[cursor];
+      playback.phase = 'preview';
+      playback.step++;
+      detailMode = 'after';
+      renderPanel();
+      const frame = $('detail').getAttribute('viewBox').split(' ').map(Number);
+      editor.showReviewFrame(frame);
+      schedulePlayback();
+    }
+    function togglePlayback() {
+      if (playback) {
+        clearTimeout(playback.timer);
+        playback.paused = !playback.paused;
+        renderPanel();
+        schedulePlayback();
+      } else if (pending.length) {
+        playback = {restore:editor.beginWatch(),paused:false,step:0};
+        previewNext();
+      }
     }
     function skip() {
       const item = pending[cursor];
@@ -444,7 +507,7 @@
       if (referenceKey !== original+'|'+vb.join(',')) reference = null;
       updateControls();
       if (scope.selectedOptions[0]?.disabled) scope.value = 'drawing';
-      baseMessage = 'Click a point or edge to review it, or use Box select for several points. With nothing selected, Ask AI reviews the whole drawing.';
+      baseMessage = 'Select points or a segment to review. With nothing selected, Ask AI reviews the whole drawing.';
       renderPanel();
     }
     function close() {
@@ -488,7 +551,7 @@
     scope.addEventListener('change',() => { clear(); renderPanel(); });
     $('goal').addEventListener('change',() => { clear(); renderPanel(); });
     for (const button of panel.querySelectorAll('[data-detail]')) button.addEventListener('click',() => {
-      detailMode = button.dataset.detail; renderDetail(pending[cursor]); editor.checkpoint?.();
+      detailMode = button.dataset.detail; renderDetail(activeItem()); editor.checkpoint?.();
     });
     $('instruction').addEventListener('input',() => { if (flight || pending.length) { clear(); renderPanel(); } });
     $('run').addEventListener('click',() => run(false));
@@ -498,6 +561,11 @@
     $('apply').addEventListener('click',() => apply([pending[cursor]].filter(Boolean)));
     $('all').addEventListener('click',() => apply(pending.slice()));
     $('skip').addEventListener('click',skip);
+    $('watch').addEventListener('click',togglePlayback);
+    $('stop').addEventListener('click',() => { stopPlayback(); choose(cursor); });
+    document.addEventListener('visibilitychange',() => {
+      if (document.hidden && playback && !playback.paused) togglePlayback();
+    });
     return {open,close,invalidate,renderCanvas,captureDraft,restoreDraft};
   };
 })();

@@ -75,6 +75,30 @@ async function exercise() {
   expect(editorCount() === 2, 'Undo should restore the edited shape');
 
   await findSuggestions();
+  $('ed-orig').click();
+  const svg = $('ed-svg');
+  const beforeWatch = svg.getAttribute('viewBox');
+  $('ed-refine-watch').click();
+  expect(svg.classList.contains('watching-review') && svg.classList.contains('showing-original') &&
+    svg.getAttribute('viewBox')!==beforeWatch && editorCount()===2 &&
+    svg.querySelector('.ed-refine-original') && svg.querySelector('.ed-refine-proposed'),
+  'Watch edits must zoom to a before/after preview over the bitmap before applying anything');
+  $('ed-refine-watch').click();
+  await new Promise(resolve=>setTimeout(resolve,1950));
+  expect(editorCount()===2 && $('ed-refine-watch').textContent==='Resume','Pause must leave the paths untouched');
+  $('ed-refine-watch').click();
+  await wait(()=>editorCount()===1,'Playback did not apply the first edit');
+  $('ed-refine-stop').click();
+  expect(!svg.classList.contains('watching-review') && !svg.classList.contains('showing-original') &&
+    editorCount()===1,'Stop must retain one applied edit and restore the original-visibility preference');
+  $('ed-refine-watch').click();
+  await wait(()=>editorCount()===0 && $('ed-refine-review').hidden,'Playback did not finish after the last edit');
+  $('ed-undo').click();
+  expect(editorCount()===1,'One undo must reverse one watched edit');
+  $('ed-undo').click();
+  expect(editorCount()===2,'Two undos must reverse both watched edits');
+
+  await findSuggestions();
   $('ed-refine-all').click();
   expect(editorCount() === 0, 'Apply all should remove both redundant nodes');
   $('ed-undo').click();
@@ -110,7 +134,7 @@ async function run() {
     }));
     return {proposals};
   });
-  assert.equal(requests.length, 3, 'Only explicit review requests may contact the AI service');
-  console.log('In-canvas review, individual edits, batch undo/redo, cancellation and SVG download passed.');
+  assert.equal(requests.length, 4, 'Only explicit review requests may contact the AI service');
+  console.log('In-canvas review, watch/pause/stop, individual edits, batch undo/redo, cancellation and SVG download passed.');
 }
 run().catch(error => { console.error(error); process.exitCode = 1; });

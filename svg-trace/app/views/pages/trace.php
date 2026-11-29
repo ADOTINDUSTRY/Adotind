@@ -294,6 +294,8 @@ $slider = static function (string $name, array $s): void { ?>
             <button class="btn btn-sm btn-primary" type="button" id="ed-refine-apply">Apply this</button>
             <button class="btn btn-sm" type="button" id="ed-refine-skip">Skip this</button>
             <button class="btn btn-sm" type="button" id="ed-refine-all">Apply all</button>
+            <button class="btn btn-sm" type="button" id="ed-refine-watch">Watch edits</button>
+            <button class="btn btn-sm" type="button" id="ed-refine-stop" hidden>Stop</button>
           </div>
         </section>
         <div class="ed-refine-fields">
@@ -398,6 +400,7 @@ $slider = static function (string $name, array $s): void { ?>
         <h3>AI &amp; cleanup</h3>
         <dl>
           <div><dt>AI curve review</dt><dd>Review selected points, a contour, or the drawing against the original. Inspect each suggested edit in close-up, then apply one, skip it, or apply all.</dd></div>
+          <div><dt>Watch edits</dt><dd>Follow the checked edits on the canvas one at a time. Each edit is previewed over the bitmap before it is applied. Pause or stop whenever you like, or undo individual edits.</dd></div>
           <div><dt>Quick cleanup</dt><dd>Find local curve cleanup suggestions from the AI curve review panel.</dd></div>
           <div><dt>Redraw image with AI</dt><dd>Open Fine-Tune to generate a separate vector proposal. Compare it with the original before choosing Use these curves.</dd></div>
         </dl>
