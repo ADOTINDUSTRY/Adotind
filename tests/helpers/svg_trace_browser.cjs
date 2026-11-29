@@ -29,7 +29,7 @@ async function runTraceBrowser(exercise, handlePost) {
     function e($s) { return htmlspecialchars($s, ENT_QUOTES); }
     $page = ['private_trace'=>true,'presets'=>StEngine::PRESETS,
       'upload'=>['max_bytes'=>QUOTE_TRACE_MAX_BYTES,'max_dimension_px'=>QUOTE_TRACE_MAX_SIDE,
-        'print_max_bytes'=>QUOTE_PRINT_MAX_BYTES,'print_max_side'=>QUOTE_PRINT_MAX_SIDE,'print_max_pixels'=>QUOTE_PRINT_MAX_PIXELS,
+        'print_max_bytes'=>QUOTE_PRINT_MAX_BYTES,
         'print_part_bytes'=>QUOTE_PRINT_PART_BYTES,
         'formats'=>[['PNG',['png'],true]]]];
     require 'app/views/pages/svg-trace.php';`;

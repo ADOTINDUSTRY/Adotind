@@ -96,8 +96,9 @@ function quote_svg_trace_enhance(string $root): never
     $output = $dir . '/image.' . $format;
     $errors = $dir . '/errors';
     $staged = $dir . '/source';
-    register_shutdown_function(static function () use ($output,$errors,$staged,$dir): void {
-        foreach ([$output,$errors,$staged] as $file) if (is_file($file)) unlink($file);
+    $metadata = $dir . '/dimensions.json';
+    register_shutdown_function(static function () use ($output,$errors,$staged,$metadata,$dir): void {
+        foreach ([$output,$errors,$staged,$metadata] as $file) if (is_file($file)) unlink($file);
         rmdir($dir);
     });
     if (isset($_POST['upload_id'])) {
@@ -114,10 +115,10 @@ function quote_svg_trace_enhance(string $root): never
     }
     $null = PHP_OS_FAMILY === 'Windows' ? 'NUL' : '/dev/null';
     $command = [$python,$root . '/app/lib/print_enhance.py',$source,$output,$scale,(string)$width,
-        (string)$ppi,(string)$cleanup,(string)$sharpen,$format];
+        (string)$ppi,(string)$cleanup,(string)$sharpen,$format,'--metadata',$metadata];
     $process = proc_open($command,[0=>['file',$null,'r'],1=>['file',$null,'w'],2=>['file',$errors,'w']],$pipes);
     if (!is_resource($process)) quote_svg_trace_json(503,['error'=>'Print enhancement could not start.']);
-    $deadline = microtime(true) + 35;
+    $deadline = microtime(true) + 48;
     do {
         $status = proc_get_status($process);
         if (!$status['running']) break;
@@ -134,6 +135,10 @@ function quote_svg_trace_enhance(string $root): never
     }
     clearstatcache(true,$output);
     if (!is_file($output) || !filesize($output)) quote_svg_trace_json(500,['error'=>'No print image was produced. Try again.']);
+    $dimensions = is_file($metadata) ? json_decode((string)file_get_contents($metadata),true) : null;
+    header('X-Print-Source-Width: ' . (int)($dimensions['width'] ?? 0));
+    header('X-Print-Source-Height: ' . (int)($dimensions['height'] ?? 0));
+    header('X-Print-PPI: ' . (int)($dimensions['ppi'] ?? $ppi));
     header('Content-Type: image/' . $format);
     header('Content-Length: ' . filesize($output));
     readfile($output);

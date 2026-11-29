@@ -7,11 +7,11 @@
   const scale = $('print-scale'), width = $('print-width'), ppi = $('print-ppi'), format = $('print-format');
   const run = $('print-run'), download = $('print-download'), progress = $('print-progress'), status = $('print-status');
   const panes = [...view.querySelectorAll('.print-image-pane')], zoomButtons = [...view.querySelectorAll('[data-print-zoom]')];
-  const sourceSideLimit = Number(ws.dataset.printMaxSide), sourcePixelLimit = Number(ws.dataset.printMaxPixels);
+  const maxSide = 8192, maxPixels = 24000000;
   const partBytes = Number(ws.dataset.printPartBytes) || 4194304;
   const endpoint = ws.dataset.convertUrl.replace(/\/convert$/,'/enhance');
   const csrf = document.querySelector('meta[name="csrf-token"]').content;
-  let source = null, request = null, resultUrl = '', zoom = 'fit';
+  let source = null, request = null, resultUrl = '', completed = null, zoom = 'fit';
 
   function message(text, error = false) {
     status.textContent = text;
@@ -21,27 +21,40 @@
     return w.toLocaleString() + ' × ' + h.toLocaleString() + ' ' + unit;
   }
   function plan() {
-    if (!source?.width || !Number.isInteger(+ppi.value) || +ppi.value<72 || +ppi.value>600 ||
+    if (!source?.ready || !Number.isInteger(+ppi.value) || +ppi.value<72 || +ppi.value>600 ||
         (scale.value==='width' && (!width.validity.valid || +width.value<1))) return null;
-    const density = +ppi.value;
-    const w = scale.value==='width' ? Math.max(1,Math.round(+width.value*density/25.4)) : source.width*+scale.value;
-    const h = Math.max(1,Math.round(source.height*w/source.width));
-    return {w,h,density,overLimit:w>8192 || h>8192 || w*h>24000000};
+    let density = +ppi.value;
+    if (!source.width) return {density};
+    const ratio = source.width/source.height;
+    const heightFor = w=>Math.max(1,Math.min(maxSide,Math.round(source.height*w/source.width)));
+    const requested = scale.value==='width' ? Math.max(1,Math.round(+width.value*density/25.4)) : source.width*+scale.value;
+    let w = Math.min(requested,Math.max(1,Math.floor(Math.min(maxSide,maxSide*source.width/source.height,
+      Math.sqrt(maxPixels*source.width/source.height)))));
+    while (w*heightFor(w)>maxPixels) w--;
+    const fitted = w<requested;
+    if (scale.value==='width' && fitted) {
+      density = Math.max(1,Math.floor(w*25.4/+width.value));
+      w = Math.min(w,Math.max(1,Math.round(+width.value*density/25.4)));
+    }
+    const h = heightFor(w);
+    return {w,h,density,fitted:fitted || Math.round(w/ratio)>h};
   }
   function refresh() {
     width.disabled = $('print-width-field').hidden = scale.value!=='width';
     $('print-cleanup-value').textContent = $('print-cleanup').value;
     $('print-sharpen-value').textContent = $('print-sharpen').value;
-    const target = plan();
-    $('print-size').textContent = target ? dimensions(target.w,target.h)+' · '+
-      dimensions(Math.round(target.w*25.4/target.density),Math.round(target.h*25.4/target.density),'mm') : '';
-    $('print-source-density').textContent = target ? 'Original detail at this print size · '+
-      Math.round(source.width*target.density/target.w)+' PPI' : '';
-    $('print-size').classList.toggle('err',!!target?.overLimit);
-    run.disabled = !!request || !target || target.overLimit;
+    const target = plan(), display = completed || target;
+    $('print-size').textContent = display?.w ? dimensions(display.w,display.h)+' · '+
+      dimensions(Math.round(display.w*25.4/display.density),Math.round(display.h*25.4/display.density),'mm')+
+      ' · '+display.density+' PPI' : display ? 'Output size will be calculated on the server.' : '';
+    $('print-fit-note').textContent = display?.fitted ? 'Automatically resized to fit the print output limits.' : '';
+    $('print-source-density').textContent = display?.w && source.width ? 'Original detail at this print size · '+
+      Math.round(source.width*display.density/display.w)+' PPI' : '';
+    run.disabled = !!request || !target;
     return target;
   }
   function clearResult() {
+    completed = null;
     if (resultUrl) URL.revokeObjectURL(resultUrl);
     resultUrl = '';
     result.removeAttribute('src');
@@ -70,8 +83,7 @@
     clearResult();
     const target = refresh();
     setZoom(zoom);
-    if (target?.overLimit) message('Reduce the size or PPI. The limit is 8,192 pixels per side and 24 megapixels.',true);
-    else if (source?.width) message(target ? 'Ready to enhance.' : 'Enter a valid print width and resolution.',!target);
+    if (source?.ready) message(target ? 'Ready to enhance.' : 'Enter a valid print width and resolution.',!target);
   }
   form.addEventListener('input',settingsChanged);
   for (const button of zoomButtons) button.addEventListener('click',()=>setZoom(button.dataset.printZoom));
@@ -86,6 +98,7 @@
     clearResult();
     source = null;
     original.removeAttribute('src');
+    original.hidden = $('print-original-unavailable').hidden = true;
     $('print-original-size').textContent = '';
     setBusy(false);
     view.hidden = !event.detail?.url;
@@ -97,20 +110,17 @@
     try {
       await original.decode();
       if (source!==image) return;
-      if (Math.max(original.naturalWidth,original.naturalHeight)>sourceSideLimit ||
-          original.naturalWidth*original.naturalHeight>sourcePixelLimit) {
-        $('print-original-size').textContent = dimensions(original.naturalWidth,original.naturalHeight);
-        message('Print accepts up to '+sourceSideLimit.toLocaleString()+' pixels per side and '+sourcePixelLimit/1000000+' megapixels.',true);
-        return;
-      }
       image.width = original.naturalWidth;
       image.height = original.naturalHeight;
+      original.hidden = false;
       $('print-original-size').textContent = dimensions(image.width,image.height);
-      settingsChanged();
-      setZoom('fit');
     } catch (_) {
-      if (source===image) message('This image could not be opened. Try another PNG, JPEG, or WebP.',true);
+      if (source!==image) return;
+      $('print-original-unavailable').hidden = false;
     }
+    image.ready = true;
+    settingsChanged();
+    setZoom('fit');
   });
   function sendPrint(url,body,signal,headers,onUpload,onUploaded) {
     return new Promise((resolve,reject)=>{
@@ -125,7 +135,12 @@
       if (onUploaded) xhr.upload.onload = ()=>{ if (!signal.aborted) onUploaded(); };
       const fail = (message,retryable)=>reject(Object.assign(Error(message),{retryable}));
       xhr.onload = async ()=>{
-        if (xhr.status>=200 && xhr.status<300) { resolve(xhr.response); return; }
+        if (xhr.status>=200 && xhr.status<300) {
+          resolve({blob:xhr.response,density:Number(xhr.getResponseHeader('X-Print-PPI')),
+            originalWidth:Number(xhr.getResponseHeader('X-Print-Source-Width')),
+            originalHeight:Number(xhr.getResponseHeader('X-Print-Source-Height'))});
+          return;
+        }
         let error = 'The server could not enhance this image ('+xhr.status+'). Try again.';
         try { error = JSON.parse(await xhr.response.text()).error || error; } catch (_) { /* Web server response. */ }
         fail(error,xhr.status>=500);
@@ -165,7 +180,7 @@
         for (let attempt=0; ;attempt++) {
           try {
             const reply = await sendPrint(partUrl,part,signal,partHeaders,report);
-            const {received} = JSON.parse(await reply.text());
+            const {received} = JSON.parse(await reply.blob.text());
             if (received<end) throw Error('The server did not receive this part of the image.');
             break;
           } catch (error) {
@@ -187,13 +202,13 @@
   form.addEventListener('submit',async event=>{
     event.preventDefault();
     const target = refresh();
-    if (request || !target || target.overLimit) return;
+    if (request || !target) return;
     const controller = new AbortController();
     const output = format.value, input = source.file;
     const body = new FormData();
     body.append('scale',scale.value);
     body.append('width_mm',width.value);
-    body.append('ppi',target.density);
+    body.append('ppi',ppi.value);
     body.append('cleanup',$('print-cleanup').value);
     body.append('sharpen',$('print-sharpen').value);
     body.append('format',output);
@@ -202,12 +217,18 @@
     setBusy(true);
     message('Uploading image…');
     try {
-      const blob = await enhanceImage(input,body,controller.signal);
+      const {blob,density,originalHeight,originalWidth} = await enhanceImage(input,body,controller.signal);
       if (request!==controller) return;
+      if (originalWidth>0 && originalHeight>0) {
+        source.width = originalWidth;
+        source.height = originalHeight;
+        $('print-original-size').textContent = dimensions(originalWidth,originalHeight);
+      }
       if (blob?.type!=='image/'+output || !blob.size) throw Error('No print image was returned. Try again.');
       result.src = resultUrl = URL.createObjectURL(blob);
       await result.decode();
       if (request!==controller) return;
+      completed = {w:result.naturalWidth,h:result.naturalHeight,density:density || target.density,fitted:plan()?.fitted};
       result.hidden = download.hidden = false;
       $('print-awaiting').hidden = true;
       $('print-result-size').textContent = dimensions(result.naturalWidth,result.naturalHeight);

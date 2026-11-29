@@ -36,7 +36,9 @@ async function exercise() {
   check($('print-original-size').textContent==='120 × 60 px','Wrong input size');
   set('print-scale','width');
   set('print-width','3000');
-  check($('print-run').disabled && $('print-status').textContent.includes('8,192'),'Oversize output needs a clear limit');
+  check(!$('print-run').disabled && $('print-fit-note').textContent.includes('Automatically resized') &&
+    $('print-size').textContent.includes('3,000 × 1,500 mm · 58 PPI'),
+    'Oversize output must fit automatically and show the effective PPI at the requested width');
   set('print-width','25.4');
   set('print-ppi','240');
   check($('print-size').textContent.includes('240 × 120 px') && $('print-source-density').textContent.includes('120 PPI'),

@@ -7,8 +7,6 @@ $maxBytes = (int)$page['upload']['max_bytes'];
 $maxSize = $maxBytes >= 1073741824 ? round($maxBytes / 1073741824, 1) . ' GB' : round($maxBytes / 1048576) . ' MB';
 $maxPx = number_format((int)$page['upload']['max_dimension_px']);
 $printMaxBytes = (int)($page['upload']['print_max_bytes'] ?? $maxBytes);
-$printMaxSide = (int)($page['upload']['print_max_side'] ?? $page['upload']['max_dimension_px']);
-$printMaxPixels = (int)($page['upload']['print_max_pixels'] ?? $printMaxSide ** 2);
 $printPartBytes = (int)($page['upload']['print_part_bytes'] ?? 4194304);
 $printMaxSize = round($printMaxBytes / 1048576, 1) . ' MB';
 $formats = $page['upload']['formats'];
@@ -72,7 +70,7 @@ $slider = static function (string $name, array $s): void { ?>
     <button type="button" data-studio-mode="print"><span aria-hidden="true">▤</span>Print</button>
   </nav>
   <?php endif; ?>
-  <div class="wrap ws-grid" id="ws"<?= $privateTrace ? ' data-convert-url="/online-quote/svg-trace/convert"' : '' ?> data-presets="<?= StSecurity::e(json_encode($presetJson)) ?>" data-max-bytes="<?= $maxBytes ?>" data-print-max-bytes="<?= $printMaxBytes ?>" data-print-max-side="<?= $printMaxSide ?>" data-print-max-pixels="<?= $printMaxPixels ?>" data-print-part-bytes="<?= $printPartBytes ?>" data-exts="<?= StSecurity::e(json_encode($exts)) ?>" data-preview="<?= StSecurity::e(json_encode($preview)) ?>" data-labels="<?= StSecurity::e(implode(', ', $labels)) ?>">
+  <div class="wrap ws-grid" id="ws"<?= $privateTrace ? ' data-convert-url="/online-quote/svg-trace/convert"' : '' ?> data-presets="<?= StSecurity::e(json_encode($presetJson)) ?>" data-max-bytes="<?= $maxBytes ?>" data-print-max-bytes="<?= $printMaxBytes ?>" data-print-part-bytes="<?= $printPartBytes ?>" data-exts="<?= StSecurity::e(json_encode($exts)) ?>" data-preview="<?= StSecurity::e(json_encode($preview)) ?>" data-labels="<?= StSecurity::e(implode(', ', $labels)) ?>">
     <aside class="ws-panel">
       <?php if ($privateTrace): ?>
       <h2 class="studio-inspector-title" id="studio-inspector-title">Trace settings</h2>
@@ -88,7 +86,7 @@ $slider = static function (string $name, array $s): void { ?>
         <strong id="drop-label"><?= $privateTrace ? 'Drop a logo to trace or choose an image' : 'Drop an image here or click to choose' ?></strong>
         <span class="muted"><?= StSecurity::e(implode(', ', $labels)) ?></span>
         <span class="muted trace-upload-limit">Up to <?= $maxSize ?> · <?= $maxPx ?> px</span>
-        <?php if ($privateTrace): ?><span class="muted print-upload-limit">Up to <?= $printMaxSize ?> · <?= number_format($printMaxSide) ?> px per side</span><?php endif; ?>
+        <?php if ($privateTrace): ?><span class="muted print-upload-limit">Up to <?= $printMaxSize ?> · Automatic resizing for large images</span><?php endif; ?>
         <span class="progress" id="progress" hidden><span></span></span>
       </label>
       <?php if ($privateTrace): ?>
@@ -125,6 +123,7 @@ $slider = static function (string $name, array $s): void { ?>
           </label>
         </fieldset>
         <p class="print-size" id="print-size" aria-live="polite"></p>
+        <small class="print-source-density" id="print-fit-note"></small>
         <small class="print-source-density" id="print-source-density"></small>
         <button type="submit" class="btn btn-primary ws-go" id="print-run" disabled>Enhance image</button>
         <progress id="print-progress" aria-label="Enhancing image" hidden></progress>
@@ -264,6 +263,7 @@ $slider = static function (string $name, array $s): void { ?>
         <div class="print-comparison">
           <figure><figcaption>Original <span id="print-original-size"></span></figcaption>
             <div class="print-image-pane" tabindex="0" aria-label="Original image preview">
+              <p id="print-original-unavailable" hidden>This device could not preview the original at full size. The server can still read and resize it.</p>
               <img id="print-original" alt="Original artwork" draggable="false" />
             </div>
           </figure>

@@ -5,8 +5,8 @@ const QUOTE_TRACE_URL = '/online-quote/svg-trace';
 const QUOTE_TRACE_MAX_BYTES = 8 * 1024 * 1024;
 const QUOTE_TRACE_MAX_SIDE = 4096;
 const QUOTE_PRINT_MAX_BYTES = 200 * 1024 * 1024;
-const QUOTE_PRINT_MAX_SIDE = 16384;
-const QUOTE_PRINT_MAX_PIXELS = 64_000_000;
+const QUOTE_PRINT_MAX_SIDE = 65535;
+const QUOTE_PRINT_MAX_PIXELS = 256_000_000;
 const QUOTE_PRINT_PART_BYTES = 4 * 1024 * 1024;
 
 function quote_svg_trace_root(): string
@@ -111,7 +111,7 @@ function quote_svg_trace_dispatch(string $path): never
     require_once $root . '/app/lib/engine.php';
     $page = ['private_trace'=>true, 'presets'=>StEngine::PRESETS, 'upload'=>[
         'max_bytes'=>QUOTE_TRACE_MAX_BYTES, 'max_dimension_px'=>QUOTE_TRACE_MAX_SIDE,
-        'print_max_bytes'=>QUOTE_PRINT_MAX_BYTES, 'print_max_side'=>QUOTE_PRINT_MAX_SIDE, 'print_max_pixels'=>QUOTE_PRINT_MAX_PIXELS,
+        'print_max_bytes'=>QUOTE_PRINT_MAX_BYTES,
         'print_part_bytes'=>QUOTE_PRINT_PART_BYTES,
         'formats'=>[['PNG',['png'],true], ['JPEG',['jpg','jpeg'],true], ['WebP',['webp'],true]],
     ]];
@@ -144,7 +144,7 @@ function quote_svg_trace_raster_size(string $source, bool $printing): array
     }
     $maxSide = $printing ? QUOTE_PRINT_MAX_SIDE : QUOTE_TRACE_MAX_SIDE;
     if (max($size[0], $size[1]) > $maxSide || ($printing && $size[0] * $size[1] > QUOTE_PRINT_MAX_PIXELS)) {
-        $limit = $printing ? '16,384 pixels on its longest side and 64 megapixels' : '4,096 pixels on its longest side';
+        $limit = $printing ? '65,535 pixels on its longest side and 256 megapixels' : '4,096 pixels on its longest side';
         quote_svg_trace_json(422, ['error'=>'The source image is limited to ' . $limit . '.']);
     }
     return $size;

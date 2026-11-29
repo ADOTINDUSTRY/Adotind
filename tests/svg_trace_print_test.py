@@ -1,10 +1,11 @@
 import io
 import random
+import shutil
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
-from unittest import TestCase, main
+from unittest import TestCase, main, skipUnless
 
 from PIL import Image, ImageChops, ImageCms, ImageDraw, ImageStat
 
@@ -50,9 +51,11 @@ class PrintEnhanceTest(TestCase):
             self.assertEqual(result.size, (240, 480))
             self.assertEqual(result.info["dpi"], (240, 240))
             self.assertIsNone(result.getexif().get(274))
-        rejected = self.run_engine(source, output, "width", "3000", "300", "0", "0", "jpeg", check=False)
-        self.assertEqual(rejected.returncode, 2)
-        self.assertIn("8,192 pixels", rejected.stderr)
+        self.run_engine(source, output, "width", "3000", "300", "0", "0", "jpeg")
+        with Image.open(output) as result:
+            self.assertEqual(result.size, (3425, 6850))
+            self.assertEqual(result.info["dpi"], (29, 29))
+            self.assertAlmostEqual(result.width * 25.4 / 29, 3000, delta=1)
 
     def test_noise_cleanup_preserves_thin_high_contrast_edges(self):
         source = self.directory / "noisy.png"
@@ -82,6 +85,21 @@ class PrintEnhanceTest(TestCase):
             self.assertEqual(result.size, (3000, 600))
             self.assertEqual(result.getpixel((0, 0))[3], 0)
             self.assertEqual(result.getpixel((1500, 300)), (17, 83, 123, 255))
+
+    @skipUnless(shutil.which("vipsthumbnail") and shutil.which("vipsheader"), "libvips tools are not installed")
+    def test_oversized_png_uses_streaming_resize(self):
+        source = self.directory / "very-wide.png"
+        output = self.directory / "print.png"
+        image = Image.new("RGBA", (17000, 4000))
+        ImageDraw.Draw(image).rectangle((2000, 1000, 15000, 3000), fill=(17, 83, 123, 255))
+        image.save(source)
+        image.close()
+        self.run_engine(source, output, "width", "254", "300", "0", "0", "png")
+        with Image.open(output) as result:
+            self.assertEqual(result.size, (3000, 706))
+            self.assertEqual(result.mode, "RGBA")
+            self.assertEqual(result.getpixel((0, 0))[3], 0)
+            self.assertEqual(result.getpixel((1500, 350)), (17, 83, 123, 255))
 
 
 if __name__ == "__main__":
