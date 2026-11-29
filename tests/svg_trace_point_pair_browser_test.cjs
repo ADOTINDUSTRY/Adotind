@@ -43,6 +43,45 @@ async function exercise() {
       receiver.dispatchEvent(new PointerEvent(type,{bubbles:true,cancelable:true,button:0,ctrlKey,pointerId:1,clientX:p.x,clientY:p.y}));
     }
   };
+  const clear = () => svg.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
+  function markerPositions() {
+    return [...svg.querySelectorAll('.ed-box-selected')].map(marker=>{
+      const x=Number(marker.getAttribute('x'))+Number(marker.getAttribute('width'))/2;
+      const y=Number(marker.getAttribute('y'))+Number(marker.getAttribute('height'))/2;
+      return new DOMPoint(x,y).matrixTransform(svg.getScreenCTM());
+    });
+  }
+  function nudge(key,dx,dy,shiftKey=false) {
+    const before=markerPositions();
+    svg.dispatchEvent(new KeyboardEvent('keydown',{key,bubbles:true,cancelable:true,shiftKey}));
+    const after=markerPositions();
+    check(before.length>1 && after.length===before.length,'Arrow key lost the selected points');
+    after.forEach((p,i)=>check(Math.abs(p.x-before[i].x-dx)<.01 && Math.abs(p.y-before[i].y-dy)<.01,
+      'Keyboard movement must use the same screen distance at every zoom'));
+  }
+  click(svg,10,20,true); click(svg,70,30,true);
+  const curveBefore=path.getAttribute('d');
+  const coordinates = d => d.match(/[-\d.]+/g).map(Number);
+  nudge('ArrowRight',10,0);
+  const initial=coordinates(curveBefore), shifted=coordinates(path.getAttribute('d')), distance=shifted[0]-initial[0];
+  [2,4,6,8].forEach(i=>check(Math.abs(shifted[i]-initial[i]-distance)<.00001,'One of the selected endpoints or handles failed to move with the group'));
+  check(shifted[10]===initial[10],'An unselected handle moved');
+  $('ed-undo').click();
+  check(path.getAttribute('d')===curveBefore,'Undo did not restore both anchors');
+  $('ed-in').click(); $('ed-in').click();
+  nudge('ArrowUp',0,-10);
+  nudge('ArrowLeft',-1,0,true);
+  $('ed-undo').click(); $('ed-undo').click();
+  check(path.getAttribute('d')===curveBefore,'Undo did not restore zoomed nudges');
+  $('ed-fit').click();
+  clear();
+  const openBefore = open.getAttribute('d');
+  click(svg,10,20,true); click(svg,85,20,true);
+  nudge('ArrowDown',0,10);
+  check(path.getAttribute('d')!==curveBefore && open.getAttribute('d')!==openBefore,'Points on separate shapes did not move together');
+  $('ed-undo').click();
+  check(path.getAttribute('d')===curveBefore && open.getAttribute('d')===openBefore,'One undo must restore both shapes');
+  clear();
   click(path,35,40);
   const anchor=svg.querySelector('.ed-node[data-ni="0"]');
   check(anchor,'Shape selection did not show anchors');
@@ -56,7 +95,6 @@ async function exercise() {
   check(path.getAttribute('d').startsWith('M10 20C') && svg.querySelectorAll('.ed-box-selected').length===2,'Undo lost the curve or selection');
   $('ed-straight').click();
   check(path.getAttribute('d')===straight,'Straighten segment button did not replace the curve');
-  const clear = () => svg.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
   clear();
   click(svg,100,40,true); click(svg,85,20,true);
   check(!$('ed-straight').disabled,'Non-adjacent endpoints should enable straightening');
@@ -84,5 +122,5 @@ const svg='<svg xmlns="http://www.w3.org/2000/svg" width="180" height="100" view
   '<path d="M110 20H150V70H110Z M120 30H140V60H120Z M155 20L170 30L155 40" fill="#122047" fill-rule="evenodd"/>'+
   '<path d="M155 60L165 60L180 60L180 96L145 96L145 60Z" fill="#122047"/></svg>';
 runTraceBrowser(exercise,async()=>({svg,width:180,height:100,duration_ms:20}))
-  .then(()=>console.log('Lines only, closed fills, compound holes, Ctrl-click, straightening, undo and colour export passed.'))
+  .then(()=>console.log('Lines only, closed fills, point groups, fixed screen nudges, straightening, undo and colour export passed.'))
   .catch(error=>{console.error(error);process.exitCode=1;});

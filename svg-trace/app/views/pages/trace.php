@@ -330,7 +330,7 @@ $slider = static function (string $name, array $s): void { ?>
           <dt>Delete / Backspace</dt><dd>Remove the selected points</dd>
           <dt>Shift + Delete</dt><dd>Remove the whole shape</dd>
           <dt>[ / ]</dt><dd>Previous / next point, including inner contours</dd>
-          <dt>Arrow keys</dt><dd>Nudge a point. Hold Shift for ten steps</dd>
+          <dt>Arrow keys</dt><dd>Move selected points 10 screen pixels. Hold Shift for 1 pixel</dd>
           <dt>Alt + drag handle</dt><dd>Move one handle independently</dd>
           <dt>F / 0</dt><dd>Fit selected shape / fit all artwork</dd>
           <dt>Ctrl / Cmd + Z</dt><dd>Undo. Add Shift to redo</dd>

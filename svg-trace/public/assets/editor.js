@@ -163,7 +163,7 @@
       s.segs.forEach((g) => { if (g.t === 'C') { g.c1 = m(g.c1); g.c2 = m(g.c2); } });
     });
   };
-  const f = (n) => String(Math.round(n * 1000) / 1000);
+  const f = (n) => String(Math.round(n * 1e6) / 1e6);
   const fp = (p) => f(p[0]) + ' ' + f(p[1]);
   const toD = (subs) => subs.map((s) => {
     const n = s.nodes.length;
@@ -182,6 +182,16 @@
     const n = sp.nodes.length;
     return [sp.closed ? (i - 1 + n) % n : i - 1, sp.closed || i < n - 1 ? i : -1];
   };
+  function moveAnchor(contour, index, delta) {
+    const [incoming,outgoing] = around(contour,index);
+    contour.nodes[index] = add(contour.nodes[index],delta);
+    if (contour.segs[incoming]?.t==='C') {
+      contour.segs[incoming].c2 = add(contour.segs[incoming].c2,delta);
+    }
+    if (contour.segs[outgoing]?.t==='C') {
+      contour.segs[outgoing].c1 = add(contour.segs[outgoing].c1,delta);
+    }
+  }
 
   // ---------- state ----------
   let srcText = '', origUrl = '', doc = null, vb = [0, 0, 1, 1], view = [0, 0, 1, 1];
@@ -1009,10 +1019,7 @@
     const q = toSvg(e);
     if (!act.saved) { remember(sel); act.saved = true; }
     if (act.type === 'node') {
-      const sp = P.subs[node.si], d = sub(q, act.q), [inK, outK] = around(sp, node.ni);
-      sp.nodes[node.ni] = add(sp.nodes[node.ni], d);
-      if (inK >= 0 && sp.segs[inK].t === 'C') sp.segs[inK].c2 = add(sp.segs[inK].c2, d);
-      if (outK >= 0 && sp.segs[outK].t === 'C') sp.segs[outK].c1 = add(sp.segs[outK].c1, d);
+      moveAnchor(P.subs[node.si],node.ni,sub(q,act.q));
       act.q = q;
     } else if (act.type === 'handle') {
       const sp = P.subs[act.si];
@@ -1113,14 +1120,21 @@
       }
       node = {si,ni}; seg = null; draw(); return;
     }
-    if (arrows[e.key] && P && node) {
-      e.preventDefault();
-      const d = mul(arrows[e.key], e.shiftKey ? 10 : 1), sp = P.subs[node.si], [inK, outK] = around(sp, node.ni);
-      remember(sel);
-      sp.nodes[node.ni] = add(sp.nodes[node.ni], d);
-      if (inK >= 0 && sp.segs[inK].t === 'C') sp.segs[inK].c2 = add(sp.segs[inK].c2, d);
-      if (outK >= 0 && sp.segs[outK].t === 'C') sp.segs[outK].c1 = add(sp.segs[outK].c1, d);
-      refresh(sel); draw();
-    }
+    if (!arrows[e.key]) return;
+    const selected = boxPoints.length ? boxPoints : P && node ? [{pi:sel,...node}] : [];
+    if (!selected.length) return;
+    const matrix = svg.getScreenCTM();
+    if (!matrix) return;
+    e.preventDefault();
+    const [dx,dy] = mul(arrows[e.key],e.shiftKey ? 1 : 10);
+    // A vector has w=0 so the inverse transform converts distance only.
+    const step = new DOMPoint(dx,dy,0,0).matrixTransform(matrix.inverse());
+    if (!Number.isFinite(step.x) || !Number.isFinite(step.y)) return;
+    const delta = [step.x,step.y];
+    const indexes = [...new Set(selected.map(point=>point.pi))];
+    remember(indexes);
+    for (const {pi,si,ni} of selected) moveAnchor(paths[pi].subs[si],ni,delta);
+    indexes.forEach(refresh);
+    draw();
   });
 })();
