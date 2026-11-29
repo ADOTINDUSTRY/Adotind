@@ -186,6 +186,28 @@
     before=Math.sqrt(before/matches.length); after=Math.sqrt(after/matches.length);
     return before>.55 && after<before*.72 ? before-after : 0;
   }
+  function followsRaster(change,guide) {
+    if (!guide) return false;
+    function error(region) {
+      let seen=0, sum=0, peak=0;
+      for (let i=0;i<region.segs.length;i++) {
+        const c=curve(region,i);
+        let samples=0;
+        for (const t of [.12,.25,.38,.5,.62,.75,.88]) {
+          const hit=guide.match(at(c,t),tangentAt(c,t),4);
+          if (!hit) continue;
+          samples++;
+          sum+=hit.distance*hit.distance;
+          peak=Math.max(peak,Math.abs(hit.distance));
+        }
+        if (samples<4) return null;
+        seen+=samples;
+      }
+      return {seen,rms:Math.sqrt(sum/Math.max(1,seen)),peak};
+    }
+    const before=error(change.before), after=error(change.after);
+    return !!before && !!after && after.rms<=before.rms+.12 && after.peak<=before.peak+.30;
+  }
   const moveHandle = (g,which,d) => g.t!=='C'?g:{...g,[which]:offset(g[which],d,1)};
   function cornerEvidence(c,side,guide,radius,k) {
     const line=minus(c[3],c[0]), extent=length(guide.pixels(c[3],c[0]));
@@ -480,6 +502,10 @@
       const i=ids.indexOf(index), key=action+'#'+index;
       const e=i<0 || seen.has(key) ? null : edit(contour,i,action,source,ids,tol,{guide:options.guide,geometry});
       if (!e) { skipped.push({action,index,reason:'The original corner, arc, endpoint or outline would change too much, or the target was already edited.'}); continue; }
+      if (options.requireReference && !followsRaster(e,options.guide)) {
+        skipped.push({action,index,reason:'The change did not follow the bitmap edge closely enough.'});
+        continue;
+      }
       if (!allows(e,ids)) { skipped.push({action,index,reason:'The proposed edit is too close to another edge.'}); continue; }
       const {before,after,point,start}=e;
       if (source.closed) {
@@ -511,6 +537,7 @@
       if (!Number.isInteger(index) || index<0 || index>=ids.length) return null;
       const change=edit(sp,index,action,sp,ids,tol,{guide:options.guide,geometry});
       if (!change || !allows(change,ids) ||
+          (options.requireReference && !followsRaster(change,options.guide)) ||
           (sp.closed && Math.abs(area2(change.after,origin)-area2(change.before,origin))>areaLimit)) return null;
       return {action,index,point:change.point,before:change.before,after:change.after,
         ...(change.geometry?{geometry:change.geometry,improvement:change.improvement}:{})};

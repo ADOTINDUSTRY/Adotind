@@ -222,6 +222,7 @@ function svg_trace_ai_handle(): never
         $parts[] = ['inlineData'=>['mimeType'=>'image/jpeg','data'=>base64_encode($bytes)]];
         $task = 'Visually trace the supplied raster into accurate editable vector paths in its pixel coordinates. Keep silhouettes, sharp corners, true smooth curves, letter counters, dots and major flat colours. Omit the background. Use multiple closed subpaths in one path with evenodd fill for holes. Layer from back to front. Do not identify the font or substitute text.';
     } elseif ($review) {
+        $singleStep = ($input['singleStep'] ?? false) === true;
         $goal = $input['goal'] ?? 'match';
         $goals = [
             'match'=>'Match the visible source silhouette. Prioritize displaced nodes and segments that miss the artwork.',
@@ -234,16 +235,24 @@ function svg_trace_ai_handle(): never
         $reference = svg_trace_ai_review_reference($input,$w,$h);
         if ($reference === null) quote_svg_trace_json(422, ['error'=>'The artwork and its tracing could not be compared. Reopen the editor and try again.']);
         $parts = $reference['parts'];
+        if ($singleStep && count($parts)<4) {
+            quote_svg_trace_json(422, ['error'=>'Step-by-step review needs the original bitmap and an overlay of the current lines.']);
+        }
         $task = <<<'TASK'
 Review the traced edges for the chosen goal and editing request.
 The viewBox defines the drawing frame. Each supplied image covers the same imageViewBox [left,top,width,height], with y increasing downwards.
 Use the clean artwork as evidence. The marked-up comparison locates the current traced contours. Its coloured lines, labels and point markers are editor annotations.
 With no source image, describe only defects supported by the supplied geometry.
 Each segment begins at the same zero-based node index and ends at the next node, wrapping only for closed contours. L is a line, C gives two cubic handles and A is an arc.
-Candidates are operations the editor measured as feasible. Consider those first and check whether they address the request.
-Where a visible defect warrants another target, identify it by its exact index. Restrict edits to the supplied focus when present.
+Candidates are operations the editor measured as feasible. Check whether they address the request.
+Restrict edits to the supplied focus when present.
 If the contour contains a selected list, the user box-selected those nodes. Edit only listed nodes or segments joining two listed nodes.
 TASK;
+        if ($singleStep) {
+            $task .= "\nThis is a fresh image of the drawing after previous edits. Check the updated edge against the original bitmap again. Pick only the single most useful listed candidate for this pass. Keep sharp corners and letter openings. Smooth flowing edges only where the original shows a smooth transition. If no candidate follows the original, return an empty list. Give a short visual reason.";
+        } else {
+            $task .= "\nConsider listed candidates first. Where a visible defect warrants another target, identify it by its exact index.";
+        }
     } else {
         $contour = $input['contour'] ?? '';
         $closed = $input['closed'] ?? null;
@@ -283,8 +292,13 @@ PROMPT;
             'index'=>['type'=>'INTEGER'], 'reason'=>['type'=>'STRING']
         ], 'required'=>['action','index','reason']];
         $groupSchema = ['type'=>'OBJECT','properties'=>['id'=>['type'=>'STRING'], 'edits'=>['type'=>'ARRAY','items'=>$editSchema]], 'required'=>['id','edits']];
+        $proposalSchema = ['type'=>'ARRAY','items'=>$groupSchema];
+        if ($singleStep) {
+            $proposalSchema['maxItems'] = 1;
+            $proposalSchema['items']['properties']['edits']['maxItems'] = 1;
+        }
         $body['generationConfig']['responseSchema'] = ['type'=>'OBJECT','properties'=>[
-            'proposals'=>['type'=>'ARRAY','items'=>$groupSchema], 'summary'=>['type'=>'STRING'],
+            'proposals'=>$proposalSchema, 'summary'=>['type'=>'STRING'],
         ], 'required'=>['proposals','summary']];
         $body['generationConfig']['maxOutputTokens'] = 6000;
     }
@@ -302,6 +316,9 @@ PROMPT;
         $proposals = svg_trace_ai_review_proposals($reviewData, $contours);
         if (($candidate['finishReason'] ?? '') !== 'STOP' || $proposals === null) {
             quote_svg_trace_json(422, ['error'=>'AI could not finish reviewing these nodes. Try reviewing a smaller selection.']);
+        }
+        if ($singleStep && $proposals) {
+            $proposals = [['id'=>$proposals[0]['id'],'edits'=>array_slice($proposals[0]['edits'],0,1)]];
         }
         $summary = $reviewData['summary'] ?? null;
         $summary = is_string($summary) && preg_match('/^[^\p{Cc}]{1,360}$/uD',trim($summary)) ? trim($summary) : '';

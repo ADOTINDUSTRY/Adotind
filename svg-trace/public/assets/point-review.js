@@ -4,6 +4,7 @@
   const reasons = {align:'Move this anchor toward the edge in the original artwork.', fit:'Adjust the handles to follow the visible edge.',
     smooth:'Align the handles at this small kink.', remove:'The adjacent edges can be joined with fewer points.', straighten:'This curve closely follows a straight line.'};
   const goals = {match:['align','fit','smooth','straighten','remove'], smooth:['fit','smooth','align','remove','straighten'], reduce:['remove','straighten']};
+  const MAX_LIVE_EDITS = 5;
   const isSegment = action => action === 'fit' || action === 'straighten';
   const matchesFocus = (edit, focus) => !focus || (edit.index === focus.index && isSegment(edit.action) === (focus.type === 'segment'));
   const storedEdit = ({action,index,reason,geometry,improvement}) => ({action,index,reason,geometry,improvement});
@@ -21,10 +22,10 @@
 
   // Neighbours on either side let a long outline be reviewed in parts without
   // treating the join between two requests as a real endpoint.
-  function piecesFor(target) {
+  function piecesFor(target, limit = 640) {
     const sp = target.source, n = sp.nodes.length;
     const pieces = [];
-    const stride = n <= 640 ? n : 300;
+    const stride = n <= limit ? n : 300;
     for (let start = 0; start < n; start += stride) {
       const end = Math.min(n, start + stride);
       if (target.focus && (target.focus.index < start || target.focus.index >= end)) continue;
@@ -89,9 +90,20 @@
       flight = null;
       targets = []; pending = []; cursor = appliedCount = skippedCount = 0; baseMessage = '';
       nearbyContours = null;
+      $('progress').hidden = true;
       editor.overlay.replaceChildren();
     }
+    function activity(message, busy = false) {
+      const log = $('log'), row = document.createElement('li');
+      row.textContent = message;
+      log.append(row);
+      if (log.children.length>50) log.firstElementChild.remove();
+      $('activity').hidden = false;
+      $('progress').hidden = !busy;
+      log.scrollTop = log.scrollHeight;
+    }
     function updateControls() {
+      const live = !!playback?.live;
       const selected = editor.selection();
       for (const choice of scope.options) {
         choice.disabled = choice.value === 'contour' ? selected.si < 0 : choice.value === 'point' && !selected.focus;
@@ -103,8 +115,12 @@
       $('prev').disabled = !!playback || cursor === 0;
       $('next').disabled = !!playback || cursor >= pending.length - 1;
       $('apply').disabled = $('skip').disabled = $('all').disabled = !!playback || !pending.length;
+      $('watch').hidden = live;
       $('watch').textContent = playback ? (playback.paused ? 'Resume' : 'Pause') : 'Watch edits';
-      $('stop').hidden = !playback;
+      $('stop').hidden = !playback || live;
+      $('live').disabled = !live && (!!flight || !!playback || !ready);
+      $('live').textContent = live ? (playback.paused ? 'Resume rechecking' : 'Pause rechecking') : 'Recheck after each edit';
+      $('live-stop').hidden = !live;
     }
     const activeItem = () => playback?.item || pending[cursor];
     function renderPanel() {
@@ -113,11 +129,11 @@
       if (appliedCount) counter.push(appliedCount + ' applied');
       if (skippedCount) counter.push(skippedCount + ' skipped');
       const watchMessage = playback && (playback.paused ? 'Paused' : playback.phase==='preview' ? 'Previewing edit' :
-        playback.applied ? 'Edit applied' : 'Edit skipped');
+        playback.phase==='applied' ? (playback.applied ? 'Edit applied' : 'Edit skipped') : '');
       status.textContent = [watchMessage,baseMessage,counter.join(' · ')].filter(Boolean).join(' · ');
       const item = activeItem();
       if (item) {
-        $('count').textContent = playback ? 'Edit ' + playback.step + ' · ' + pending.length + ' remaining' :
+        $('count').textContent = playback ? 'Edit ' + playback.step + (playback.live ? '' : ' · ' + pending.length + ' remaining') :
           (cursor + 1) + ' of ' + pending.length + ' remaining';
         $('reason').textContent = labels[item.action] + ' · Shape ' + (item.target.pi+1) + ', contour ' + (item.target.si+1) +
           ', ' + (isSegment(item.action) ? 'segment ' : 'point ') + (item.index+1) + '. ' + item.reason;
@@ -204,8 +220,12 @@
       }
       renderPanel();
     }
-    function collect() {
+    function collect(lockedScope) {
       const {paths} = editor.drawing(), selection = editor.selection();
+      if (lockedScope) return lockedScope.flatMap(item=>{
+        const source = paths[item.pi]?.subs[item.si];
+        return source ? [{...item,source,accepted:[],candidates:[],suggestions:[]}] : [];
+      });
       const byContour = new Map();
       if (scope.value === 'auto') {
         for (const {pi,si,ni} of editor.boxPoints()) {
@@ -257,7 +277,7 @@
         obstacles.push(revised ? revised.contour : entry.sub);
       }
       const guide = target.source.closed && paths[target.pi].el.getAttribute('fill') !== 'none' ? reference?.guide : null;
-      return {obstacles,guide};
+      return {obstacles,guide,requireReference:!!playback?.live};
     }
     function refreshPending(target) {
       if (!target.suggestions.length) return;
@@ -288,18 +308,30 @@
       if (target.suggestions.some(item => item.index===index && item.action===action)) return;
       target.suggestions.push({target,action,index,reason:reason || reasons[action],geometry:detail?.geometry,improvement:detail?.improvement});
     }
-    async function run(local) {
-      clear();
+    async function run(local, live = null) {
+      if (live) {
+        pending = []; cursor = 0; nearbyContours = null;
+        live.phase = 'reviewing'; live.item = null; live.round++;
+      } else {
+        clear();
+        $('log').replaceChildren();
+      }
       const controller = new AbortController();
       flight = controller;
-      targets = collect();
+      targets = collect(live?.scope);
       const chosen = targets;
-      if (!chosen.length) { flight = null; baseMessage = 'Select a point or edge on the drawing first.'; renderPanel(); return; }
+      if (!chosen.length) {
+        flight = null;
+        if (live) finishLive('There are no remaining points in the selected area.');
+        else { baseMessage = 'Select a point or edge on the drawing first.'; renderPanel(); }
+        return;
+      }
       const {original,vb} = editor.drawing();
       const instruction = $('instruction').value.trim();
       const goal = $('goal').value;
       const priority = goals[goal];
       const hint = 'Reviewing ' + chosen.length + (chosen.length===1?' contour':' contours');
+      activity(live ? 'Pass '+live.round+' · Comparing the original with the current contours' : 'Preparing the artwork comparison',true);
       baseMessage = hint + '…'; renderPanel();
       let completed = 0, totalBatches = 0;
       let summary = '', proposed = 0;
@@ -309,6 +341,12 @@
       try {
         const ref = await referenceFor(original,vb);
         if (controller.signal.aborted) return;
+        if (live && !ref) {
+          flight = null;
+          finishLive('The original bitmap is required for step-by-step review.');
+          return;
+        }
+        activity('Measuring candidate edits against the bitmap edges',true);
         let lastYield = performance.now();
         async function yieldIfBusy() {
           if (performance.now()-lastYield<20) return;
@@ -320,6 +358,7 @@
           if (controller.signal.aborted) return;
           const target = chosen[i];
           const reviewer = geometry.createReviewer(target.source,guard(target));
+          if (target.exhausted) continue;
           if (target.focus || target.selected) {
             const indices = target.selected || [target.focus.index];
             const choices = [];
@@ -346,13 +385,26 @@
           if (local) addMeasured(target);
         }
         if (!local) {
-          const batches = batchesOf(chosen.flatMap(piecesFor));
+          let pieces = chosen.flatMap(target=>piecesFor(target,live ? 300 : 640));
+          if (live) {
+            const revised = pieces.find(p=>p.target.id===live.last?.id &&
+              live.last.index>=p.start && live.last.index<p.end);
+            const candidates = pieces.filter(p=>p.data.candidates.length && p!==revised);
+            candidates.sort((a,b)=>(b.target.candidates[0]?.improvement || 0)-(a.target.candidates[0]?.improvement || 0));
+            const context = pieces.filter(p=>p!==revised && !p.data.candidates.length);
+            pieces = revised ? [revised,...candidates,...context] : [...candidates,...context];
+          }
+          const batches = batchesOf(pieces);
+          if (live) batches.splice(1);
           totalBatches = batches.length;
           for (const batch of batches) {
             if (controller.signal.aborted) return;
             baseMessage = hint + (batches.length>1 ? ' · part '+(completed+1)+' of '+batches.length : '') + '…'; renderPanel();
             const body = {mode:'review',width:Math.ceil(vb[2]),height:Math.ceil(vb[3]),viewBox:vb,goal,instruction,contours:batch.map(p => p.data)};
+            if (live) body.singleStep = true;
             if (ref) Object.assign(body,ref.evidence(batch,editor.pathData,batches.length===1));
+            activity(live ? 'Pass '+live.round+' · Waiting for Gemini to compare both views' :
+              'Waiting for Gemini'+(batches.length>1 ? ' · part '+(completed+1)+' of '+batches.length : ''),true);
             const response = await fetch('/online-quote/svg-trace/ai',{
               method:'POST',signal:controller.signal,credentials:'same-origin',
               headers:{'Content-Type':'application/json','X-CSRF-Token':document.querySelector('meta[name="csrf-token"]').content},
@@ -361,6 +413,7 @@
             const data = await response.json();
             if (controller.signal.aborted) return;
             if (!response.ok || !Array.isArray(data.proposals)) throw Error(data.error || 'AI review is unavailable.');
+            activity('Checking Gemini’s proposed changes against the source',true);
             if (batches.length===1 && typeof data.summary === 'string') summary = data.summary;
             const lookup = new Map(batch.map(p => [p.data.id,p]));
             for (const group of data.proposals) {
@@ -370,6 +423,7 @@
                 const index = piece.ids[edit.index];
                 if (index >= piece.start && index < piece.end) {
                   const candidate = piece.target.candidates.find(c=>c.action===edit.action && c.index===index);
+                  if (live && (!candidate || proposed)) continue;
                   addSuggestion(piece.target,edit.action,index,edit.reason,candidate);
                   proposed++;
                 }
@@ -379,6 +433,20 @@
           }
         }
         flight = null;
+        if (live) {
+          targets.forEach(refreshPending);
+          pending = targets.flatMap(t=>t.suggestions);
+          if (appliedCount>=MAX_LIVE_EDITS) {
+            finishLive('Gemini rechecked the latest result. This run applied '+appliedCount+' edits.');
+          } else if (!pending.length) {
+            finishLive('Gemini rechecked the artwork. No further edit passed review.');
+          } else {
+            baseMessage = '';
+            activity('Verified against the bitmap · showing the proposed edit');
+            previewNext();
+          }
+          return;
+        }
         finishReview(local ? 'Quick cleanup finished.' : '');
         if (!local && !pending.length) {
           const alternatives = chosen.flatMap(target => target.candidates
@@ -387,7 +455,7 @@
           for (const {target,c} of alternatives) addSuggestion(target,c.action,c.index,reasons[c.action],c);
           if (alternatives.length) {
             finishReview('AI returned no applicable edit. Image comparison found these alternatives for you to review.');
-            if (pending.length) return;
+            if (pending.length) { activity('Image comparison found edits ready for review'); return; }
           }
         }
         if (pending.length) {
@@ -399,10 +467,13 @@
         } else {
           baseMessage = summary || 'AI found no edit for this selection. Try selecting the specific point or segment you want to change.';
         }
+        activity(pending.length ? 'Checked suggestions ready to preview' : 'Review finished');
         renderPanel();
       } catch (error) {
         if (controller.signal.aborted) return;
         flight = null;
+        if (live) { finishLive(error.message); return; }
+        activity(error.message);
         if (!local && !completed) {
           chosen.forEach(addMeasured);
           finishReview(error.message);
@@ -442,21 +513,57 @@
     function stopPlayback() {
       if (!playback) return;
       clearTimeout(playback.timer);
+      if (playback.live && flight) {
+        flight.abort();
+        flight = null;
+      }
       const restore = playback.restore;
       playback = null;
       restore();
     }
+    function finishLive(message) {
+      stopPlayback();
+      pending = [];
+      targets.forEach(target=>{ target.suggestions = []; });
+      baseMessage = message;
+      activity(message);
+      renderPanel();
+    }
+    function rememberLiveEdit(state) {
+      const {target,action,index} = state.item;
+      const seed = state.scope.find(item=>item.id===target.id);
+      const current = editor.drawing().paths[target.pi].subs[target.si];
+      state.last = {id:target.id,index:Math.min(index,current.nodes.length-1)};
+      if (action==='remove') {
+        if (seed.selected) {
+          seed.selected = new Set([...seed.selected].filter(i=>i!==index).map(i=>i>index ? i-1 : i));
+          if (!seed.selected.size) { seed.selected = null; seed.exhausted = true; }
+        }
+        if (seed.focus?.index===index) { seed.focus = null; seed.exhausted = true; }
+        else if (seed.focus?.index>index) seed.focus = {...seed.focus,index:seed.focus.index-1};
+      }
+      baseMessage = '';
+      activity('Applied · '+labels[action]+'. Rechecking the updated lines next.');
+    }
     function schedulePlayback() {
-      if (!playback || playback.paused) return;
+      if (!playback || playback.paused || playback.phase==='reviewing') return;
       const state = playback;
       state.timer = setTimeout(() => {
         if (playback!==state || state.paused) return;
         if (state.phase==='applied') {
-          previewNext();
+          if (state.live) void run(false,state);
+          else previewNext();
           return;
         }
         state.phase = 'applied';
         state.applied = apply([state.item],false)>0;
+        if (state.live) {
+          if (!state.applied) {
+            finishLive('Stopped because the proposed edit no longer passes the drawing checks.');
+            return;
+          }
+          rememberLiveEdit(state);
+        }
         detailMode = state.applied ? 'after' : 'before';
         renderPanel();
         schedulePlayback();
@@ -498,7 +605,7 @@
       choose(cursor);
     }
     function invalidate() {
-      if (!targets.length && !flight) return;
+      if (!targets.length && !flight && !playback) return;
       clear(); baseMessage = 'The drawing changed. Ask AI to review the current points.'; renderPanel();
     }
     function open() {
@@ -512,11 +619,14 @@
     }
     function close() {
       clear(); panel.hidden = true; toggle.setAttribute('aria-expanded','false');
+      $('log').replaceChildren();
+      $('activity').hidden = true;
     }
     function captureDraft() {
       return {visible:!panel.hidden, scope:scope.value, instruction:$('instruction').value,goal:$('goal').value,detailMode,
-        message:baseMessage, interrupted:!!flight, cursor, appliedCount, skippedCount,
-        targets:targets.filter(t => t.suggestions.length).map(t => ({
+        message:baseMessage, interrupted:!!flight || !!playback?.live, cursor, appliedCount, skippedCount,
+        activity:Array.from($('log').children,row=>row.textContent),
+        targets:(playback?.live ? [] : targets.filter(t => t.suggestions.length)).map(t => ({
           pi:t.pi, si:t.si, focus:t.focus, selected:t.selected ? [...t.selected] : null, original:t.accepted.length ? t.source : null,
           accepted:t.accepted.map(storedEdit), suggestions:t.suggestions.map(storedEdit),
         }))};
@@ -524,6 +634,11 @@
     function restoreDraft(state) {
       if (!state || !Array.isArray(state.targets)) return;
       clear();
+      $('log').replaceChildren();
+      $('activity').hidden = true;
+      if (Array.isArray(state.activity)) {
+        for (const message of state.activity.slice(-50)) activity(message);
+      }
       scope.value = ['auto','drawing','contour','point'].includes(state.scope) ? state.scope : 'auto';
       $('goal').value = Object.hasOwn(goals,state.goal) ? state.goal : 'match';
       detailMode = ['original','before','after'].includes(state.detailMode) ? state.detailMode : 'after';
@@ -553,7 +668,7 @@
     for (const button of panel.querySelectorAll('[data-detail]')) button.addEventListener('click',() => {
       detailMode = button.dataset.detail; renderDetail(activeItem()); editor.checkpoint?.();
     });
-    $('instruction').addEventListener('input',() => { if (flight || pending.length) { clear(); renderPanel(); } });
+    $('instruction').addEventListener('input',() => { if (flight || pending.length || playback) { clear(); renderPanel(); } });
     $('run').addEventListener('click',() => run(false));
     $('local').addEventListener('click',() => run(true));
     $('prev').addEventListener('click',() => choose(cursor-1));
@@ -563,6 +678,15 @@
     $('skip').addEventListener('click',skip);
     $('watch').addEventListener('click',togglePlayback);
     $('stop').addEventListener('click',() => { stopPlayback(); choose(cursor); });
+    $('live').addEventListener('click',() => {
+      if (playback?.live) { togglePlayback(); return; }
+      clear();
+      $('log').replaceChildren();
+      const selection = collect().map(({id,pi,si,focus,selected})=>({id,pi,si,focus,selected}));
+      playback = {live:true,restore:editor.beginWatch(),paused:false,step:0,round:0,scope:selection};
+      void run(false,playback);
+    });
+    $('live-stop').addEventListener('click',() => finishLive('Rechecking stopped. Applied edits are still in the drawing.'));
     document.addEventListener('visibilitychange',() => {
       if (document.hidden && playback && !playback.paused) togglePlayback();
     });

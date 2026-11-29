@@ -125,6 +125,11 @@ assert(Math.abs(.125*20+.375*(c1[1]+c2[1])+.125*20-23.5)<.5);
 const shaped=apply(rectangle,[fitted],{guide:bowed}).contour;
 assert.deepEqual(shaped.nodes,rectangle.nodes);
 assert.deepEqual(shaped.segs.slice(1),rectangle.segs.slice(1));
+const strictReview={guide:bowed,requireReference:true};
+assert.deepEqual(createReviewer(rectangle,strictReview).preview(edit('fit',0)),fitted);
+assert.deepEqual(apply(rectangle,[fitted],strictReview).contour,shaped);
+assert.equal(apply(rectangle,[fitted],{requireReference:true}).applied.length,0);
+assert.equal(apply(rectangle,[fitted],{guide:ref,requireReference:true}).applied.length,0);
 assert.equal(createReviewer(shaped,{guide:bowed}).preview(edit('fit',0)),null);
 assert.equal(createReviewer({...rectangle,segs:[{t:'A',rx:60,ry:40,rot:0,large:0,sweep:0},...rectangle.segs.slice(1)]},
   {guide:bowed}).preview(edit('fit',0)),null);

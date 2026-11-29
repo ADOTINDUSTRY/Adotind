@@ -271,6 +271,10 @@ $slider = static function (string $name, array $s): void { ?>
           <button class="btn btn-sm" type="button" id="ed-refine-close" aria-label="Close curve review" title="Close curve review">Close</button>
         </div>
         <p id="ed-refine-status" role="status" aria-live="polite" aria-atomic="true"></p>
+        <section class="trace-activity" id="ed-refine-activity" aria-label="AI review activity" hidden>
+          <div class="ed-refine-activity-heading"><strong>AI activity</strong><progress id="ed-refine-progress" aria-label="AI review is working" hidden></progress></div>
+          <ol id="ed-refine-log" role="log" aria-label="AI review steps" tabindex="0"></ol>
+        </section>
         <section id="ed-refine-review" aria-label="Suggested edits" hidden>
           <div class="ed-refine-navigation">
             <strong id="ed-refine-count" aria-live="polite" aria-atomic="true"></strong>
@@ -317,6 +321,8 @@ $slider = static function (string $name, array $s): void { ?>
         </div>
         <div class="ed-refine-actions">
           <button type="button" class="btn btn-sm btn-primary" id="ed-refine-run">Ask AI</button>
+          <button type="button" class="btn btn-sm" id="ed-refine-live">Recheck after each edit</button>
+          <button type="button" class="btn btn-sm" id="ed-refine-live-stop" hidden>Stop rechecking</button>
           <button type="button" class="btn btn-sm" id="ed-refine-local" title="Find cleanup suggestions on this device">Quick cleanup</button>
         </div>
       </aside>
@@ -401,6 +407,7 @@ $slider = static function (string $name, array $s): void { ?>
         <dl>
           <div><dt>AI curve review</dt><dd>Review selected points, a contour, or the drawing against the original. Inspect each suggested edit in close-up, then apply one, skip it, or apply all.</dd></div>
           <div><dt>Watch edits</dt><dd>Follow the checked edits on the canvas one at a time. Each edit is previewed over the bitmap before it is applied. Pause or stop whenever you like, or undo individual edits.</dd></div>
+          <div><dt>Recheck after each edit</dt><dd>Send Gemini a new original-and-overlay comparison after every applied edit. Follow each correction and each review step in AI activity.</dd></div>
           <div><dt>Quick cleanup</dt><dd>Find local curve cleanup suggestions from the AI curve review panel.</dd></div>
           <div><dt>Redraw image with AI</dt><dd>Open Fine-Tune to generate a separate vector proposal. Compare it with the original before choosing Use these curves.</dd></div>
         </dl>

@@ -109,6 +109,27 @@ async function exercise() {
   $('ed-cancel').click(); $('edit').click();
   expect(editorCount() === 2 && saved === undefined, 'Cancel must discard all uncommitted edits');
 
+  const live = $('ed-refine-live');
+  const log = () => $('ed-refine-log').textContent;
+  $('ed-refine-goal').value = 'reduce';
+  live.click();
+  await wait(() => log().includes('Pass 1 · Waiting for Gemini'), 'The activity log did not show the first Gemini request');
+  expect(!$('ed-refine-progress').hidden, 'The progress bar must run while Gemini is working');
+  await wait(() => svg.querySelector('.ed-refine-proposed'), 'The first measured edit did not appear');
+  live.click();
+  expect(editorCount()===2 && live.textContent==='Resume rechecking','Live review must pause before applying the edit');
+  live.click();
+  await wait(() => log().includes('Pass 2 · Waiting for Gemini'), 'Gemini did not get a new comparison after the first edit');
+  expect(editorCount()===1, 'The first edit must be applied before the second comparison');
+  await wait(() => log().includes('Pass 3 · Waiting for Gemini'), 'Gemini did not recheck after the second edit');
+  expect(editorCount()===0, 'The second edit must be applied before the third comparison');
+  await wait(() => $('ed-refine-live-stop').hidden, 'Live review did not finish after finding no further changes');
+  expect($('ed-refine-progress').hidden && log().includes('No further edit passed review'), 'The log must retain the result after review finishes');
+  $('ed-undo').click();
+  expect(editorCount()===1, 'Each live edit must have its own undo step');
+  $('ed-undo').click();
+  expect(editorCount()===2, 'Undo must restore the original outlines');
+
   await findSuggestions();
   $('ed-refine-all').click(); $('ed-apply').click();
   expect($('ed').hidden && !!saved, 'Done must apply the approved geometry to the trace workspace');
@@ -119,6 +140,7 @@ async function exercise() {
 
 async function run() {
   const requests = [];
+  const liveRequests = [];
   await runTraceBrowser(exercise, async (req,body) => {
     assert.equal(req.url, '/online-quote/svg-trace/ai');
     const data = JSON.parse(body);
@@ -128,6 +150,23 @@ async function run() {
     assert.match(data.image, /^\/9j\//, 'A reduced JPEG of the reference artwork accompanies the traced contours');
     assert.equal(data.contours.length, 2);
     assert.equal(new Set(data.contours.map(c => c.id)).size, 2);
+    if (data.singleStep) {
+      assert.match(data.overlay, /^\/9j\//, 'The new SVG edges must be sent over the source bitmap');
+      const step = liveRequests.length;
+      const contours = new Map(data.contours.map(c => [c.id,c]));
+      assert.equal(contours.get('p0s0').nodes.length, step===0 ? 5 : 4);
+      assert.equal(contours.get('p1s0').nodes.length, step<2 ? 5 : 4);
+      if (step) {
+        assert.equal(data.image,liveRequests[0].image,'The underlying bitmap remains the same');
+        assert.notEqual(data.overlay,liveRequests[step-1].overlay,'The overlay must reflect the latest edit');
+      }
+      liveRequests.push(data);
+      if (step===2) return {proposals:[]};
+      const contour = contours.get('p'+step+'s0');
+      assert.ok(contour.candidates.some(c=>c.action==='remove' && c.index===1),'The midpoint must pass the bitmap guard');
+      await new Promise(resolve=>setTimeout(resolve,180));
+      return {proposals:[{id:contour.id,edits:[{action:'remove',index:1,reason:'Remove the redundant point.'}]}]};
+    }
     requests.push(data);
     const proposals = data.contours.map(c => ({
       id:c.id, edits:[{action:'remove',index:1,reason:'Remove the midpoint on shape ' + c.id + '.'}],
@@ -135,6 +174,7 @@ async function run() {
     return {proposals};
   });
   assert.equal(requests.length, 4, 'Only explicit review requests may contact the AI service');
+  assert.equal(liveRequests.length, 3, 'Each live edit must be followed by a fresh visual comparison');
   console.log('In-canvas review, watch/pause/stop, individual edits, batch undo/redo, cancellation and SVG download passed.');
 }
 run().catch(error => { console.error(error); process.exitCode = 1; });
