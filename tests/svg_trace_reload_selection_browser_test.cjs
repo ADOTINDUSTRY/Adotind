@@ -75,6 +75,7 @@ async function exercise() {
     $('ed-redo').click();
     expect(countMidpoints(editorPaths()) === 0, 'One redo must remove both points');
     $('ed-in').click();
+    $('ed-grid').click();
     sessionStorage.setItem('test-viewbox',svg.getAttribute('viewBox'));
     return reload('editor');
   }
@@ -85,6 +86,8 @@ async function exercise() {
     await wait(() => !$('ed').hidden && editorPaths().length === 2, 'Refresh should reopen the unfinished point editor');
     expect(countMidpoints(editorPaths()) === 0, 'Refresh lost the unapplied changes');
     expect($('ed-svg').getAttribute('viewBox') === sessionStorage.getItem('test-viewbox'), 'Refresh changed the editor zoom');
+    expect($('ed-grid').getAttribute('aria-pressed')==='false' && !svg.classList.contains('ed-grid-on'),
+      'Refresh must keep the grid preference');
     expect(svg.querySelector('.ed-box-anchors.ed-reviewed'), 'Refresh lost the reviewed point colour');
     $('ed-undo').click();
     expect(countMidpoints(editorPaths()) === 2, 'Refresh lost the grouped undo history');

@@ -15,7 +15,6 @@
   <script defer src="/online-quote/svg-trace/assets/editor.js"></script>
 </head>
 <body>
-  <nav class="wrap trace-nav" aria-label="Project navigation"><a class="btn btn-sm" href="/online-quote">← Project list</a></nav>
   <main><?php require $root . '/app/views/pages/trace.php'; ?></main>
 </body>
 </html>

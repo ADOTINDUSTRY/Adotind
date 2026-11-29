@@ -43,13 +43,39 @@ $slider = static function (string $name, array $s): void { ?>
         </label>
 <?php };
 ?>
-<section class="section-st ws">
+<section class="section-st ws<?= $privateTrace ? ' trace-studio' : '' ?>"<?= $privateTrace ? ' data-studio-mode="points" data-grid="on"' : '' ?>>
+  <?php if ($privateTrace): ?>
+  <header class="studio-top">
+    <div class="studio-brand">
+      <a class="studio-back" href="/online-quote" aria-label="Back to project list" title="Back to project list">←</a>
+      <h1>A Dot <span>SVG Trace</span></h1>
+    </div>
+    <div class="studio-file-actions">
+      <button class="btn btn-sm studio-open" type="button" data-studio-open>Open image</button>
+      <button class="btn btn-sm studio-export" id="studio-export" type="button" disabled>Download SVG</button>
+    </div>
+    <div class="studio-view-actions">
+      <button class="btn btn-sm ed-box-toggle" id="ed-grid" type="button" aria-pressed="true">Grid</button>
+      <button class="btn btn-sm" type="button" data-trace-guide aria-haspopup="dialog">Help <kbd>?</kbd></button>
+    </div>
+  </header>
+  <nav class="studio-modes" aria-label="SVG Trace tools">
+    <button type="button" data-studio-mode="points" aria-current="true"><span aria-hidden="true">◇</span>Points</button>
+    <button type="button" data-studio-mode="trace"><span aria-hidden="true">⌁</span>Trace</button>
+    <button type="button" data-studio-mode="bitmap"><span aria-hidden="true">▧</span>Bitmap</button>
+    <button type="button" data-studio-mode="compare"><span aria-hidden="true">◫</span>Compare</button>
+  </nav>
+  <?php endif; ?>
   <div class="wrap ws-grid" id="ws"<?= !empty($page['private_trace']) ? ' data-convert-url="/online-quote/svg-trace/convert"' : '' ?> data-presets="<?= StSecurity::e(json_encode($presetJson)) ?>" data-max-bytes="<?= $maxBytes ?>" data-exts="<?= StSecurity::e(json_encode($exts)) ?>" data-preview="<?= StSecurity::e(json_encode($preview)) ?>" data-labels="<?= StSecurity::e(implode(', ', $labels)) ?>">
     <aside class="ws-panel">
+      <?php if ($privateTrace): ?>
+      <h2 class="studio-inspector-title" id="studio-inspector-title">Trace settings</h2>
+      <?php else: ?>
       <div class="ws-title-row">
-        <h1 class="ws-title"><?= $privateTrace ? 'A Dot SVG Trace' : 'Trace an image' ?></h1>
+        <h1 class="ws-title">Trace an image</h1>
         <button type="button" class="btn btn-sm" data-trace-guide aria-haspopup="dialog">Tools &amp; shortcuts <kbd>?</kbd></button>
       </div>
+      <?php endif; ?>
 
       <label class="drop" id="drop" for="file">
         <input type="file" id="file" name="image" accept="<?= StSecurity::e(implode(',', array_map(static fn(string $e): string => '.' . $e, $exts))) ?>" hidden />
@@ -168,7 +194,19 @@ $slider = static function (string $name, array $s): void { ?>
     </aside>
 
     <div class="ws-stage">
+      <?php if ($privateTrace): ?>
+      <div class="studio-empty" data-studio-drop>
+        <div class="studio-empty-content">
+          <span class="studio-artboard-icon" aria-hidden="true">◇</span>
+          <h2>Open artwork</h2>
+          <p>Drop an image here, or choose a file to start tracing.</p>
+          <button class="btn btn-primary" type="button" data-studio-open>Choose image</button>
+          <small><?= StSecurity::e(implode(', ', $labels)) ?> · Up to <?= $maxSize ?></small>
+        </div>
+      </div>
+      <?php else: ?>
       <div class="ws-status" id="status" role="status" aria-live="polite">Choose an image to begin.</div>
+      <?php endif; ?>
       <div class="ws-view" id="view" hidden>
         <div class="ws-bar">
           <div class="ws-tabs" role="tablist">
@@ -228,11 +266,17 @@ $slider = static function (string $name, array $s): void { ?>
         </div>
       </div>
     </div>
+    <?php if ($privateTrace): ?>
+    <div class="studio-status" aria-label="Workspace status">
+      <div class="ws-status" id="status" role="status" aria-live="polite">Choose an image to begin.</div>
+      <button class="btn btn-sm" id="studio-reset" type="button" disabled>Start over</button>
+    </div>
+    <?php endif; ?>
   </div>
-  <div class="ed" id="ed" hidden role="dialog" aria-modal="true" aria-label="Edit points">
+  <div class="ed" id="ed" hidden <?= $privateTrace ? 'role="region"' : 'role="dialog" aria-modal="true"' ?> aria-label="Edit points">
     <div class="ed-bar">
       <strong class="ed-title">Edit points</strong>
-      <button type="button" class="btn btn-sm" data-trace-guide aria-haspopup="dialog">Tools &amp; shortcuts <kbd>?</kbd></button>
+      <?php if (!$privateTrace): ?><button type="button" class="btn btn-sm" data-trace-guide aria-haspopup="dialog">Tools &amp; shortcuts <kbd>?</kbd></button><?php endif; ?>
       <?php if (!empty($page['private_trace'])): ?>
       <button type="button" class="btn btn-sm ed-refine-toggle" id="ed-ai" aria-expanded="false" aria-controls="ed-refine-panel">AI curve review</button>
       <?php endif; ?>
@@ -254,12 +298,13 @@ $slider = static function (string $name, array $s): void { ?>
         <button type="button" class="btn btn-sm" id="ed-fit-shape" title="Fit the selected letter or shape (F)">Fit shape</button>
         <button type="button" class="btn btn-sm ed-box-toggle" id="ed-lines-only" aria-pressed="false" title="Show outlines without fill">Lines only</button>
         <button type="button" class="btn btn-sm ed-box-toggle" id="ed-show-points" aria-pressed="false" title="Keep points visible across the whole drawing">Always show points</button>
+        <?php if (!$privateTrace): ?><button class="btn btn-sm ed-box-toggle" id="ed-grid" type="button" aria-pressed="true">Grid</button><?php endif; ?>
         <label class="check"><input type="checkbox" id="ed-orig" checked /> Show original</label>
       </div>
       <div class="ed-group ed-end">
         <button type="button" class="btn btn-sm" id="ed-font" title="Trace this image again using the lettering preset">Trace lettering</button>
         <button type="button" class="btn btn-sm" id="ed-download">Download edited SVG</button>
-        <button type="button" class="btn btn-sm btn-primary" id="ed-apply">Done</button>
+        <button type="button" class="btn btn-sm btn-primary" id="ed-apply"><?= $privateTrace ? 'Apply edits' : 'Done' ?></button>
         <button type="button" class="btn btn-sm" id="ed-cancel">Cancel</button>
       </div>
     </div>
@@ -352,7 +397,7 @@ $slider = static function (string $name, array $s): void { ?>
           <div><dt>Fine-Tune (Optional)</dt><dd>Change style, colour count, background removal, speckle removal, smoothness, corner sharpness, layers, curve type, and precision. Use Trace again or turn on automatic retracing.</dd></div>
           <div><dt>Output</dt><dd>Choose Filled shapes, Outlines for cutting, or Centre lines for neon and engraving.</dd></div>
           <div><dt>Start over</dt><dd>Cancel the current trace and clear the tab’s artwork, edits, settings, and progress.</dd></div>
-          <div><dt>Download SVG</dt><dd>Save the current vector. In Edit points, use Download edited SVG for work in progress or Done to apply it to the workspace.</dd></div>
+          <div><dt>Download SVG</dt><dd>Save the current vector, including the point edits on the canvas. Use Apply edits to see your work in Compare.</dd></div>
         </dl>
       </section>
       <section data-guide-section>
@@ -383,6 +428,7 @@ $slider = static function (string $name, array $s): void { ?>
           <div><dt>Click points / Click empty space</dt><dd>Click any point to add or remove it from the selection. Click empty space to clear the selection. Ctrl / Cmd + click also works.</dd></div>
           <div><dt>Left-drag / B</dt><dd>Drag a box around points by default. Click Freehand select or press B to switch between a box and a freehand lasso. Hold Shift while dragging to add another area.</dd></div>
           <div><dt>Middle-drag / Scroll</dt><dd>Middle-drag to pan without losing the selection. Scroll to zoom around the pointer.</dd></div>
+          <div><dt>Grid</dt><dd>Show or hide the horizontal and vertical grid. It follows the artwork when you pan and zoom.</dd></div>
           <div><dt>Always show points</dt><dd>Show points on every letter and shape. Turn it off to see points when you select a letter. Click a point once to mark it green as reviewed.</dd></div>
           <div><dt>[ / ]</dt><dd>Select the previous or next point, including points on inner contours.</dd></div>
           <div><dt>F / 0</dt><dd>Fit the selected shape or fit all the artwork. Use Show original to see the bitmap beneath the vector.</dd></div>

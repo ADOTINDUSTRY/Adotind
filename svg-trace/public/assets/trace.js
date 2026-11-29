@@ -69,6 +69,9 @@
   const previewable = JSON.parse(ws.dataset.preview || '[]');
   const progress = $('progress');
   const log = $('trace-log'), reset = $('trace-reset');
+  const studio = ws.closest('.trace-studio');
+  const studioModes = studio?.querySelectorAll('.studio-modes button');
+  const studioExport = $('studio-export'), studioReset = $('studio-reset');
   const extOf = (name) => (name.split('.').pop() || '').toLowerCase();
   const fmtSize = (n) => n >= 1073741824 ? +(n / 1073741824).toFixed(1) + ' GB' : +(n / 1048576).toFixed(1) + ' MB';
 
@@ -93,6 +96,40 @@
   });
   const save = patch => { if (draft && !restoring) draft.set(patch); };
   if (draft) window.svgTraceDraft = {editorChanged: snapshot => save({editor:snapshot})};
+  function setStudioMode(mode) {
+    if (!studio) return;
+    studio.dataset.studioMode = mode;
+    for (const button of studioModes) {
+      if (button.dataset.studioMode===mode) button.setAttribute('aria-current','true');
+      else button.removeAttribute('aria-current');
+    }
+    $('studio-inspector-title').textContent = mode==='bitmap' ? 'Bitmap adjustments' : 'Trace settings';
+  }
+  function switchStudioMode(mode) {
+    if (!studio) return;
+    if (mode!=='points' && !$('ed').hidden) $('ed-apply').click();
+    setStudioMode(mode);
+    if (mode==='points' && !$('edit').hidden) {
+      keepCurrentDrawing();
+      ws.dispatchEvent(new Event('st:enter-points'));
+    }
+    if (mode==='bitmap' && !editingBitmap()) bitmapTab.click();
+    if (mode==='compare' && !inspecting()) ws.querySelector('[data-show="inspect"]').click();
+    if (mode==='trace' && (editingBitmap() || inspecting())) ws.querySelector('[data-show="split"]').click();
+    requestAnimationFrame(zoom.layout);
+    saveSettings();
+  }
+  for (const button of studioModes || []) button.addEventListener('click',()=>switchStudioMode(button.dataset.studioMode));
+  studio?.querySelectorAll('[data-studio-open]').forEach(button=>button.addEventListener('click',()=>fileInput.click()));
+  studioExport?.addEventListener('click',()=>($('ed').hidden ? dl : $('ed-download')).click());
+  studioReset?.addEventListener('click',()=>reset.click());
+  ws.addEventListener('st:editor-open',()=>setStudioMode('points'));
+  ws.addEventListener('st:editor-exit',()=>{
+    if (!studio) return;
+    setStudioMode('compare');
+    requestAnimationFrame(zoom.layout);
+    saveSettings();
+  });
   const release = (url) => { if (url.startsWith('blob:')) URL.revokeObjectURL(url); };
   const clearVector = () => {
     release(svgUrl); release(wireUrl);
@@ -102,6 +139,7 @@
     svgUrl = ''; wireUrl = '';
     imgV.removeAttribute('src');
     dl.removeAttribute('href'); dl.hidden = true;
+    if (studioExport) studioExport.disabled = true;
     stats.textContent = '';
     ws.dispatchEvent(new CustomEvent('st:reset'));
   };
@@ -114,6 +152,7 @@
   const refreshGo = () => {
     go.disabled = (busy && !preparingBitmap) || (!pendingFile && !sourceFileId);
     if (reset) reset.disabled = !pendingFile && !log.children.length && !editingBitmap();
+    if (studioReset) studioReset.disabled = reset.disabled;
   };
   function addLog(message, error = false) {
     if (!log || log.lastElementChild?.textContent===message) return;
@@ -236,6 +275,8 @@
     const ext = extOf(file.name);
     if (exts.length && !exts.includes(ext)) { setStatus('This file type is not supported. You can upload: ' + ws.dataset.labels + '.', 'err'); return; }
     if (maxBytes && file.size > maxBytes) { setStatus('This file is too large (' + fmtSize(file.size) + '). The maximum is ' + fmtSize(maxBytes) + '.', 'err'); return; }
+    if (studio && window.svgTraceEditorSnapshot?.()?.edits.length &&
+        !confirm('Open a new image and discard the current point edits?')) { fileInput.value = ''; return; }
     pendingFile = file; vectorData = null;
     detectedMode = '';
     release(bitmapUrl); bitmapUrl = ''; bitmapRevision = -1;
@@ -271,6 +312,8 @@
   };
   const freshDropLabel = $('drop-label').textContent;
   reset?.addEventListener('click', () => {
+    if (studio && window.svgTraceEditorSnapshot?.()?.edits.length &&
+        !confirm('Start over and discard the current point edits?')) return;
     artworkSession++;
     revision++;
     again = false;
@@ -293,6 +336,7 @@
     progress.hidden = true;
     figV.classList.remove('updating');
     view.hidden = true;
+    setStudioMode('points');
     log.replaceChildren();
     $('trace-activity').hidden = true;
     presetSel.value = 'smart';
@@ -335,9 +379,11 @@
   }
   $('edit').addEventListener('click', keepCurrentDrawing);
   $('review-traced-points')?.addEventListener('click', keepCurrentDrawing);
-  ['dragenter', 'dragover'].forEach((ev) => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.add('over'); }));
-  ['dragleave', 'drop'].forEach((ev) => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.remove('over'); }));
-  drop.addEventListener('drop', (e) => choose(e.dataTransfer.files[0]));
+  for (const target of [drop,studio?.querySelector('[data-studio-drop]')].filter(Boolean)) {
+    ['dragenter','dragover'].forEach(type=>target.addEventListener(type,e=>{ e.preventDefault(); target.classList.add('over'); }));
+    ['dragleave','drop'].forEach(type=>target.addEventListener(type,e=>{ e.preventDefault(); target.classList.remove('over'); }));
+    target.addEventListener('drop',e=>choose(e.dataTransfer.files[0]));
+  }
 
   // ---- view modes ----
   ws.querySelectorAll('.ws-tabs button').forEach((b) => b.addEventListener('click', () => {
@@ -358,7 +404,8 @@
       revision++;
       resumeTrace = false;
     }
-    bitmapTab.click();
+    if (studio) switchStudioMode('bitmap');
+    else bitmapTab.click();
     if (!pendingFile) fileInput.click();
   });
   $('swipe').addEventListener('input', (e) => {
@@ -594,7 +641,10 @@
         (res.status === 413 ? 'This file is too large for the server.' : 'The server stopped before returning a result (' + res.status + ').'));
       if (convertUrl) {
         detectedMode = data.mode || '';
-        if (editingBitmap() && again!=='bitmap') ws.querySelector('[data-show="split"]').click();
+        if (editingBitmap() && again!=='bitmap') {
+          if (studio) setStudioMode('points');
+          ws.querySelector('[data-show="split"]').click();
+        }
         clearVector();
         const blob = new Blob([data.svg], { type: 'image/svg+xml' });
         const url = URL.createObjectURL(blob);
@@ -604,6 +654,7 @@
         if (submittedSession!==artworkSession) return;
         addLog('SVG ready to download');
         finish();
+        if (studio?.dataset.studioMode==='points' && !inspecting() && !$('edit').hidden) ws.dispatchEvent(new Event('st:enter-points'));
         return;
       }
       if (pendingFile) imgO.src = data.job.input.view_url;
@@ -747,6 +798,7 @@
       dl.href = job.output.download_url;
       dl.setAttribute('download', job.output.name || '');
       dl.hidden = false;
+      if (studioExport) studioExport.disabled = false;
       syncOutputs();
       svgUrl = job.output.view_url;
       if (wireUrl) { URL.revokeObjectURL(wireUrl); wireUrl = ''; }
@@ -784,7 +836,7 @@
     const inputs = {};
     fields().forEach(el => { if (el.type !== 'radio' || el.checked) inputs[el.name] = el.value; });
     return {preset:presetSel.value, inputs, auto:auto.checked, wire:wire.checked,
-      advanced:!!ws.querySelector('.adv')?.open, mode:ws.querySelector('.ws-tabs .on')?.dataset.show,
+      advanced:!!ws.querySelector('.adv')?.open, mode:ws.querySelector('.ws-tabs .on')?.dataset.show, studioMode:studio?.dataset.studioMode,
       swipe:$('swipe').value, opacity:$('compare-opacity')?.value, points:$('compare-points')?.checked,
       zoom:zoom.snapshot(), resume:resumeTrace, progress:log ? Array.from(log.children,row=>[row.textContent,row.classList.contains('err')]) : undefined,
       previewColours:previewBackground ? [previewBackground.value,previewBgColour.value,vectorColourMode.value,previewInk.value] : undefined};
@@ -802,6 +854,7 @@
   }
   function restoreSettings(s) {
     if (!s) return;
+    if (['points','trace','bitmap','compare'].includes(s.studioMode)) setStudioMode(s.studioMode);
     if (previewBackground && Array.isArray(s.previewColours)) {
       const [background,bgColour,vectorMode,inkColour] = s.previewColours;
       previewBackground.value = ['auto','none','custom'].includes(background) ? background : 'auto';
@@ -869,6 +922,7 @@
         await render({status:'completed',input:{width,height},output:{text, name, size_bytes:blob.size, view_url:url, download_url:url}});
         setStatus('Your tab draft has been restored.','ok');
         if (saved.editor) ws.dispatchEvent(new CustomEvent('st:restore-editor',{detail:saved.editor}));
+        else if (studio?.dataset.studioMode==='points' && !editingBitmap()) ws.dispatchEvent(new Event('st:enter-points'));
       } else if (pendingFile) {
         setStatus('Your image is ready to trace.');
       }

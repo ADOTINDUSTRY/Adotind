@@ -9,6 +9,7 @@
   const NS = 'http://www.w3.org/2000/svg';
   const $ = (id) => document.getElementById(id);
   const svg = $('ed-svg'), info = $('ed-info'), showOrig = $('ed-orig');
+  const studio = ws.closest('.trace-studio'), gridButton = $('ed-grid');
   const mk = (tag, attrs = {}) => {
     const el = document.createElementNS(NS, tag);
     for (const k in attrs) el.setAttribute(k, attrs[k]);
@@ -274,7 +275,34 @@
     const p = new DOMPoint(e.clientX, e.clientY).matrixTransform(m.inverse());
     return [p.x, p.y];
   };
-  const setView = () => { svg.setAttribute('viewBox', view.join(' ')); draw(); };
+  let gridOn = true;
+  try { gridOn = sessionStorage.getItem('adot.svg-trace.grid') !== 'off'; } catch (_) { /* storage may be disabled */ }
+  function positionGrid() {
+    if (!gridOn || ed.hidden) return;
+    const matrix = svg.getScreenCTM();
+    if (!matrix || matrix.a<=0) return;
+    const bounds = svg.getBoundingClientRect();
+    const units = 18 / matrix.a;
+    const magnitude = 10 ** Math.floor(Math.log10(units));
+    const step = [1,2,5,10].find(n=>n*magnitude>=units) * magnitude * matrix.a;
+    svg.style.setProperty('--grid-minor',step+'px');
+    svg.style.setProperty('--grid-major',5*step+'px');
+    svg.style.setProperty('--grid-x',(matrix.e-bounds.left)+'px');
+    svg.style.setProperty('--grid-y',(matrix.f-bounds.top)+'px');
+  }
+  function toggleGrid(value) {
+    gridOn = value;
+    gridButton?.setAttribute('aria-pressed',String(value));
+    svg.classList.toggle('ed-grid-on',value);
+    if (studio) studio.dataset.grid = value ? 'on' : 'off';
+    positionGrid();
+  }
+  toggleGrid(gridOn);
+  gridButton?.addEventListener('click',()=>{
+    toggleGrid(!gridOn);
+    try { sessionStorage.setItem('adot.svg-trace.grid',gridOn ? 'on' : 'off'); } catch (_) { /* optional setting */ }
+  });
+  const setView = () => { svg.setAttribute('viewBox', view.join(' ')); positionGrid(); draw(); };
   const fit = () => {
     const pad = Math.max(vb[2], vb[3]) * 0.03;
     view = [vb[0] - pad, vb[1] - pad, vb[2] + 2 * pad, vb[3] + 2 * pad];
@@ -436,7 +464,7 @@
   };
 
   // ---------- open / close ----------
-  const open = (saved) => {
+  const open = (saved, showReview = true) => {
     if (!srcText) return;
     doc = new DOMParser().parseFromString(srcText, 'image/svg+xml');
     if (doc.querySelector('parsererror')) { alert('This SVG could not be opened in the editor.'); return; }
@@ -480,10 +508,13 @@
     clearBoxSelection();
     showOriginal();
     ed.hidden = false;
-    document.body.classList.add('ed-open');
-    ws.inert = true;
+    if (studio) ws.dispatchEvent(new Event('st:editor-open'));
+    else {
+      document.body.classList.add('ed-open');
+      ws.inert = true;
+    }
     svg.focus();
-    pointReview?.open();
+    if (showReview) pointReview?.open();
     if (!restoreEditorDraft(saved)) fit();
     scheduleEditorDraft();
   };
@@ -502,8 +533,12 @@
   const close = () => {
     if (!ed.hidden) {
       pointReview?.close();
-      ed.hidden = true; ws.inert = false;
-      document.body.classList.remove('ed-open'); openBtn.focus();
+      ed.hidden = true;
+      if (!studio) {
+        ws.inert = false;
+        document.body.classList.remove('ed-open');
+        openBtn.focus();
+      }
       scheduleEditorDraft();
     }
   };
@@ -648,7 +683,11 @@
   ws.addEventListener('st:reset', () => {
     srcText = ''; savedPointMarks = null; openBtn.hidden = true; if (reviewEntry) reviewEntry.hidden = true; close();
   });
-  openBtn.addEventListener('click', open);
+  openBtn.addEventListener('click', () => {
+    if (studio && !ed.hidden) pointReview?.open();
+    else open();
+  });
+  ws.addEventListener('st:enter-points',()=>{ if (ed.hidden) open(null,false); });
   reviewEntry?.addEventListener('click', () => {
     open();
     if (!ed.hidden) $('ed-refine-run').click();
@@ -656,6 +695,7 @@
   $('ed-cancel').addEventListener('click', () => {
     if (changed && !confirm('Close without keeping your changes?')) return;
     close();
+    ws.dispatchEvent(new Event('st:editor-exit'));
   });
   $('ed-apply').addEventListener('click', () => {
     savedPointMarks = capturePointMarks(true);
@@ -664,6 +704,7 @@
       ws.dispatchEvent(new CustomEvent('st:edited', { detail: { text: srcText, pointMarks:savedPointMarks } }));
     } else ws.dispatchEvent(new CustomEvent('st:point-marks',{detail:savedPointMarks}));
     close();
+    ws.dispatchEvent(new Event('st:editor-exit'));
   });
   $('ed-download').addEventListener('click', () => {
     const svg = result();
@@ -1269,7 +1310,10 @@
   };
   $('ed-in').addEventListener('click', () => zoomBy(1.5));
   $('ed-out').addEventListener('click', () => zoomBy(1 / 1.5));
-  window.addEventListener('resize', () => { if (!ed.hidden) draw(); });
+  const canvasObserver = new ResizeObserver(() => {
+    if (!ed.hidden) { positionGrid(); draw(); }
+  });
+  canvasObserver.observe(svg);
 
   document.addEventListener('keydown', (e) => {
     if (ed.hidden || $('trace-ai-dialog')?.open || $('trace-guide')?.open || e.isComposing || e.altKey || act) return;

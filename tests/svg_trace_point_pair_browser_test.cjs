@@ -12,8 +12,12 @@ async function exercise() {
     throw Error(message);
   };
   await until(()=>$('ws').dataset.draftReady==='1','Draft did not initialise');
+  const studio = document.querySelector('.trace-studio');
+  const module = mode => studio.querySelector('.studio-modes [data-studio-mode="'+mode+'"]').click();
+  check(studio.dataset.studioMode==='points' && !!document.querySelector('.studio-empty').offsetWidth,
+    'The workspace must open on the blank Points canvas');
   const guide = $('trace-guide'), guideSearch = $('trace-guide-search');
-  $('ws').querySelector('[data-trace-guide]').click();
+  studio.querySelector('[data-trace-guide]').click();
   check(guide.open && guide.textContent.includes('One-Click Trace'),'Workspace tools guide did not open');
   guideSearch.value='shift arrow';
   guideSearch.dispatchEvent(new Event('input'));
@@ -29,12 +33,25 @@ async function exercise() {
   files.items.add(new File([await new Promise(resolve=>raster.toBlob(resolve))],'curved.png',{type:'image/png'}));
   $('file').files=files.files;
   $('file').dispatchEvent(new Event('change'));
-  await until(()=>!$('edit').hidden,'No editable result');
+  await until(()=>!$('ed').hidden,'Tracing must open the inline Points canvas');
+  check(!studio.querySelector('#ws').inert && $('ed').getAttribute('role')==='region','The editor must share the workspace');
+  module('compare');
+  check($('ed').hidden && $('canvas').classList.contains('inspect'),'Compare must use the shared preview');
+  module('bitmap');
+  check($('canvas').classList.contains('bitmap') && !$('bitmap-tools').hidden,'Bitmap must expose preprocessing tools');
+  module('trace');
+  check(studio.dataset.studioMode==='trace' && !$('canvas').classList.contains('bitmap'),'Trace must restore its own preview and settings');
+  module('compare');
   $('vector-colour-mode').value='custom';
   $('preview-ink-colour').value='#cc3971';
   $('preview-ink-colour').dispatchEvent(new Event('input'));
-  $('edit').click();
+  module('points');
   const svg=$('ed-svg'), path=svg.querySelector('.ed-path');
+  check(svg.classList.contains('ed-grid-on') && getComputedStyle(svg).backgroundImage.includes('linear-gradient'),
+    'The Points canvas must show the cross grid by default');
+  $('ed-grid').click();
+  check(getComputedStyle(svg).backgroundImage==='none','Grid toggle must hide both grid axes');
+  $('ed-grid').click();
   check(path.getAttribute('fill')==='#cc3971','Editor lost the chosen vector colour');
   const open=svg.querySelector('.ed-path[data-pi="1"]');
   const mixed=svg.querySelector('.ed-path[data-pi="2"]');
@@ -94,6 +111,7 @@ async function exercise() {
   }
   $('ed-lines-only').click(); $('ed-fit').click(); clear();
   const fitView=svg.getAttribute('viewBox');
+  const gridOrigin=svg.style.getPropertyValue('--grid-x');
   const freehand=$('ed-free-select');
   const doubleClick = (x,y) => {
     click(svg,x,y); click(svg,x,y);
@@ -132,6 +150,7 @@ async function exercise() {
   drag([[20,40],[45,50],[47,51]],{button:1});
   check(svg.getAttribute('viewBox')!==fitView && svg.querySelectorAll('.ed-box-selected').length===4,
     'Middle-drag must pan even in box mode and keep the selection');
+  check(svg.style.getPropertyValue('--grid-x')!==gridOrigin,'The grid must pan with artwork');
   clear(); $('ed-fit').click();
   function markerPositions() {
     return [...svg.querySelectorAll('.ed-box-selected')].map(marker=>{
