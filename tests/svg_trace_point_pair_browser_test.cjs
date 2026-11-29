@@ -24,6 +24,18 @@ async function exercise() {
   $('edit').click();
   const svg=$('ed-svg'), path=svg.querySelector('.ed-path');
   check(path.getAttribute('fill')==='#cc3971','Editor lost the chosen vector colour');
+  const open=svg.querySelector('.ed-path[data-pi="1"]');
+  const mixed=svg.querySelector('.ed-path[data-pi="2"]');
+  const closedFill=svg.querySelector('.ed-closed-fill[data-pi="2"]');
+  check(getComputedStyle(open).fill==='none' && getComputedStyle(mixed).fill==='none','Open curves must not have a fill');
+  check(closedFill.getAttribute('d').split('Z').length===3 && !closedFill.getAttribute('d').includes('M155') &&
+    closedFill.getAttribute('fill-rule')==='evenodd','Only closed subpaths should contribute to the compound fill and holes');
+  $('ed-lines-only').click();
+  check($('ed-lines-only').getAttribute('aria-pressed')==='true' &&
+    getComputedStyle(path).fill==='none' && getComputedStyle(closedFill).display==='none','Lines only left a vector fill visible');
+  $('ed-lines-only').click();
+  check(getComputedStyle(path).fill==='rgb(204, 57, 113)' && getComputedStyle(open).fill==='none' &&
+    getComputedStyle(closedFill).display!=='none','Filled view did not restore only the closed outlines');
   const click = (target,x,y,ctrlKey=false) => {
     const p=new DOMPoint(x,y).matrixTransform(svg.getScreenCTM());
     for (const type of ['pointerdown','pointerup']) {
@@ -49,8 +61,10 @@ async function exercise() {
   check(downloaded.includes(straight) && downloaded.includes('fill="#cc3971"'),'Edited download lost geometry or custom colour');
 }
 
-const svg='<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100" viewBox="0 0 100 100">'+
-  '<path d="M10 20C30 11 56 7 70 30C90 43 70 73 52 78L11 75Z" fill="#122047"/></svg>';
-runTraceBrowser(exercise,async()=>({svg,width:100,height:100,duration_ms:20}))
-  .then(()=>console.log('Ctrl-click selection, S, Straighten segment, undo and custom-colour export passed.'))
+const svg='<svg xmlns="http://www.w3.org/2000/svg" width="180" height="100" viewBox="0 0 180 100">'+
+  '<path d="M10 20C30 11 56 7 70 30C90 43 70 73 52 78L11 75Z" fill="#122047"/>'+
+  '<path d="M85 20L100 20L100 40" fill="#122047"/>'+
+  '<path d="M110 20H150V70H110Z M120 30H140V60H120Z M155 20L170 30L155 40" fill="#122047" fill-rule="evenodd"/></svg>';
+runTraceBrowser(exercise,async()=>({svg,width:180,height:100,duration_ms:20}))
+  .then(()=>console.log('Lines only, closed fills, compound holes, Ctrl-click, straightening, undo and colour export passed.'))
   .catch(error=>{console.error(error);process.exitCode=1;});

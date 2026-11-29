@@ -186,6 +186,7 @@
   // ---------- state ----------
   let srcText = '', origUrl = '', doc = null, vb = [0, 0, 1, 1], view = [0, 0, 1, 1];
   let previewInk = null, exportColour = null;
+  let linesOnly = false;
   let paths = [];          // { el, view, subs, editable, removed, dirty }
   let sel = -1;            // selected path index
   let node = null;         // { si, ni }
@@ -257,9 +258,31 @@
     const P = paths[pi];
     P.dirty = true;
     if (!P.subs.length) P.removed = true;
-    P.view.style.display = P.removed ? 'none' : '';
-    if (!P.removed) P.view.setAttribute('d', toD(P.subs));
+    paintContour(P);
   };
+
+  function paintContour(path) {
+    const closed = path.subs.filter(contour=>contour.closed);
+    const mixed = closed.length>0 && closed.length<path.subs.length;
+    path.view.style.display = path.removed ? 'none' : '';
+    path.view.setAttribute('d',path.editable ? toD(path.subs) : path.el.getAttribute('d') || '');
+    // SVG fills implicitly close open subpaths. Isolate the closed contours
+    // in a separate fill layer when the path contains both kinds.
+    path.view.setAttribute('fill',closed.length && !mixed ? path.paint : 'none');
+    path.view.setAttribute('pointer-events',closed.length===path.subs.length ? 'all' : 'stroke');
+    path.fillView.style.display = mixed && !path.removed ? '' : 'none';
+    if (mixed) path.fillView.setAttribute('d',toD(closed));
+  }
+
+  function setLinesOnly(value) {
+    linesOnly = value;
+    svg.classList.toggle('lines-only',value);
+    $('ed-lines-only').setAttribute('aria-pressed',String(value));
+  }
+  function showOriginal() {
+    svg.classList.toggle('showing-original',showOrig.checked);
+    gImg.style.display = showOrig.checked ? '' : 'none';
+  }
 
   // ---------- drawing ----------
   function drawBoxPoints(unit) {
@@ -360,25 +383,30 @@
       const tr = (el.getAttribute('transform') || '').trim();
       const m = tr.match(/^translate\(\s*([-+\d.eE]+)(?:[\s,]+([-+\d.eE]+))?\s*\)$/);
       const editable = !tr || !!m;
-      const subs = editable ? parseD(el.getAttribute('d') || '') : [];
+      const subs = parseD(el.getAttribute('d') || '');
       if (m) shift(subs, parseFloat(m[1]), parseFloat(m[2] || '0'));
       const fill = el.getAttribute('fill'), stroke = el.getAttribute('stroke');
       const filled = fill !== 'none';
+      const paint = previewInk || (filled ? fill || '#000' : stroke || '#000');
+      const fillOptions = {'fill-opacity':previewInk ? 1 : 0.18, 'fill-rule':el.getAttribute('fill-rule') || 'nonzero', 'data-pi':pi};
       const view = mk('path', {
-        d: editable ? toD(subs) : el.getAttribute('d') || '',
-        fill: filled ? (previewInk || fill || '#000') : 'none',
-        'fill-opacity': filled ? (previewInk ? 1 : 0.18) : 0,
+        ...fillOptions,
         stroke: previewInk || (stroke && stroke !== 'none' ? stroke : (filled ? fill || '#000' : '#000')),
-        'fill-rule': el.getAttribute('fill-rule') || 'nonzero', class: 'ed-path', 'data-pi': pi,
+        class: 'ed-path',
       });
-      if (!filled) view.setAttribute('pointer-events', 'all'); // outlines: click inside the shape to pick it
-      if (!editable) view.setAttribute('transform', tr);
-      gPaths.append(view);
-      return { el, view, subs, editable, translated: !!m, removed: false, dirty: false };
+      const fillView = mk('path',{...fillOptions,class:'ed-closed-fill',fill:paint,stroke:'none'});
+      if (!editable) {
+        view.setAttribute('transform',tr);
+        fillView.setAttribute('transform',tr);
+      }
+      const path = {el,view,fillView,paint,subs,editable,translated:!!m,removed:false,dirty:false};
+      paintContour(path);
+      gPaths.append(fillView,view);
+      return path;
     });
     sel = -1; node = seg = null; undo = []; redo = []; changed = false;
     clearBoxSelection();
-    gImg.style.display = showOrig.checked ? '' : 'none';
+    showOriginal();
     ed.hidden = false;
     document.body.classList.add('ed-open');
     ws.inert = true;
@@ -427,7 +455,7 @@
       if (path.dirty || path.removed) edits.push({ pi, subs:path.subs, removed:path.removed });
     });
     return {version:1, base:sourceStamp(), edits, undo, redo, view, sel, node, seg,
-      showOriginal:showOrig.checked, keysOpen:$('ed-keys').open, box:captureBoxSelection(),
+      showOriginal:showOrig.checked, linesOnly, keysOpen:$('ed-keys').open, box:captureBoxSelection(),
       review:pointReview?.captureDraft()};
   }
   function scheduleEditorDraft() {
@@ -458,7 +486,8 @@
     seg = !node && subs?.[saved.seg?.si]?.segs[saved.seg?.k] ? saved.seg : null;
     restoreBoxSelection(saved.box);
     showOrig.checked = saved.showOriginal !== false;
-    gImg.style.display = showOrig.checked ? '' : 'none';
+    showOriginal();
+    setLinesOnly(!!saved.linesOnly);
     $('ed-keys').open = !!saved.keysOpen;
     pointReview?.restoreDraft(saved.review);
     if (Array.isArray(saved.view) && saved.view.length === 4 && saved.view.every(Number.isFinite) && saved.view[2] > 0 && saved.view[3] > 0) {
@@ -568,7 +597,8 @@
     a.click();
     setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
   });
-  showOrig.addEventListener('change', () => { gImg.style.display = showOrig.checked ? '' : 'none'; });
+  showOrig.addEventListener('change', showOriginal);
+  $('ed-lines-only')?.addEventListener('click', () => setLinesOnly(!linesOnly));
   $('ed-fit').addEventListener('click', fit);
   $('ed-fit-shape').addEventListener('click', () => {
     if (!cur()) return;

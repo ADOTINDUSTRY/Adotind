@@ -248,6 +248,7 @@ $slider = static function (string $name, array $s): void { ?>
         <button type="button" class="btn btn-sm" id="ed-in" title="Zoom in">+</button>
         <button type="button" class="btn btn-sm" id="ed-fit">Fit</button>
         <button type="button" class="btn btn-sm" id="ed-fit-shape" title="Fit the selected letter or shape (F)">Fit shape</button>
+        <button type="button" class="btn btn-sm ed-box-toggle" id="ed-lines-only" aria-pressed="false" title="Show outlines without fill">Lines only</button>
         <label class="check"><input type="checkbox" id="ed-orig" checked /> Show original</label>
       </div>
       <div class="ed-group ed-end">
