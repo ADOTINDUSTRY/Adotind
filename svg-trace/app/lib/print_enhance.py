@@ -68,7 +68,7 @@ def read_large_source(args, width, height):
         with tempfile.TemporaryDirectory(dir=Path(args.output).parent) as directory:
             bounded = str(Path(directory) / "resized.png")
             subprocess.run(["vipsthumbnail", args.source, "--size", f"{size[0]}x{size[1]}>",
-                            "--path", bounded, "--vips-concurrency=2"], check=True, timeout=27,
+                            "--output", bounded, "--vips-concurrency=2"], check=True, timeout=27,
                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                            env={**os.environ, "TMPDIR": directory})
             with Image.open(bounded) as image:
