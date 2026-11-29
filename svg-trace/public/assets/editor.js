@@ -202,6 +202,7 @@
   let node = null;         // { si, ni }
   let seg = null;          // { si, k }
   let boxMode = false, boxPoints = [], boxNotice = '';
+  let axisCommand = null;
   const multiSelected = () => boxMode || boxPoints.length>0;
   function selectedPair() {
     if (boxPoints.length!==2) return null;
@@ -240,6 +241,7 @@
     boxMode = false;
     boxPoints = [];
     boxNotice = '';
+    axisCommand = null;
   }
   // These values are also used by history and the tab's saved editing session.
   const captureBoxSelection = () => ({boxMode, points:boxPoints.map(p => ({...p}))});
@@ -261,7 +263,8 @@
   let changed = false;
   const gImg = mk('g'), gPaths = mk('g'), gOver = mk('g', { class: 'ed-over' });
   const reviewOverlay = mk('g', { class:'ed-review-overlay' });
-  svg.append(gImg, gPaths, gOver, reviewOverlay);
+  const hoverPoint = mk('rect',{class:'ed-hover-anchor',visibility:'hidden'});
+  svg.append(gImg, gPaths, gOver, reviewOverlay, hoverPoint);
   let pointReview;
 
   const pxUnit = () => { const m = svg.getScreenCTM(); return m && m.a ? 1 / m.a : 1; };
@@ -355,12 +358,13 @@
       const count = boxPoints.length;
       info.textContent = (boxNotice ? boxNotice + ' ' : '') + (count
         ? count + (count === 1 ? ' point selected. ' : ' points selected. ') +
-          (pair ? 'Press S to make one straight line between them.' : 'Ctrl-click to change the selection.')
-        : 'Drag a box or Ctrl-click to select points.');
+          (pair ? (axisCommand ? 'Press V for vertical or H for horizontal. The first point stays fixed.' :
+            'Press S for a straight line, then V or H to align it.') : 'Click points to change the selection.')
+        : 'Drag a box or click points to select them.');
       return;
     }
     if (!P || P.removed) {
-      info.textContent = `${total.toLocaleString()} points. Click a shape to edit it. Ctrl-click to select multiple points.`;
+      info.textContent = `${total.toLocaleString()} points. Click points to select them, or drag a freehand loop around them.`;
       return;
     }
     const u = pxUnit();
@@ -659,7 +663,7 @@
     }
     return [];
   };
-  const makeStraight = () => {
+  const makeStraight = (axis = null, chord = null) => {
     const pair = selectedPair();
     if (pair) {
       const {pi,si,first,second} = pair;
@@ -667,8 +671,10 @@
       const [start,end] = straighteningSpan(contour,first,second);
       const size = contour.nodes.length;
       const next = i => (i+1)%size;
-      if (next(start)===end && contour.segs[start].t==='L') return;
-      remember(pi);
+      const fixed = contour.nodes[first], moving = contour.nodes[second];
+      const delta = axis==='v' ? [fixed[0]-moving[0],0] : axis==='h' ? [0,fixed[1]-moving[1]] : [0,0];
+      if (next(start)===end && contour.segs[start].t==='L' && !delta.some(Boolean)) return false;
+      if (!chord?.undoEntry || chord.undoEntry!==undo.at(-1)) remember(pi);
       const removed = new Set();
       for (let i=next(start);i!==end;i=next(i)) removed.add(i);
       const kept = contour.nodes.map((_,i)=>i).filter(i=>!removed.has(i));
@@ -676,8 +682,13 @@
       contour.segs = contour.segs.filter((_,i)=>!removed.has(i));
       contour.nodes = kept.map(i=>contour.nodes[i]);
       boxPoints = [first,second].map(i=>({pi,si,ni:kept.indexOf(i)}));
+      if (axis) {
+        const index = boxPoints[1].ni, component = axis==='v' ? 0 : 1;
+        moveAnchor(contour,index,delta);
+        contour.nodes[index][component] = fixed[component];
+      }
       refresh(pi); draw();
-      return;
+      return true;
     }
     const t = targets();
     if (!t.length) return;
@@ -841,7 +852,10 @@
   $('ed-redo').addEventListener('click', () => restore(redo, undo));
   $('ed-delete').addEventListener('click', () => del());
   $('ed-delete-shape').addEventListener('click', () => del(true));
-  $('ed-straight').addEventListener('click', makeStraight);
+  $('ed-straight').addEventListener('click', () => makeStraight());
+  ed.addEventListener('click', () => {
+    if (axisCommand) { axisCommand = null; draw(); }
+  },true);
   $('ed-curve').addEventListener('click', makeCurve);
   $('ed-smooth').addEventListener('click', smooth);
 
@@ -914,12 +928,39 @@
     });
   }
   function nearestAnchor(q) {
-    let closest = null, distance = 8*pxUnit();
+    let closest = null, distance = (8*pxUnit())**2;
     eachAnchor((p,pi,si,ni)=>{
-      const gap = len(sub(p,q));
+      const gap = (p[0]-q[0])**2 + (p[1]-q[1])**2;
       if (gap<=distance) { closest = {pi,si,ni}; distance = gap; }
     });
     return closest;
+  }
+  function showHoveredAnchor(point) {
+    svg.classList.toggle('hovering-anchor',!!point);
+    hoverPoint.setAttribute('visibility',point ? 'visible' : 'hidden');
+    if (!point) return;
+    const [x,y] = paths[point.pi].subs[point.si].nodes[point.ni], r = 4.5*pxUnit();
+    hoverPoint.setAttribute('x',x-r);
+    hoverPoint.setAttribute('y',y-r);
+    hoverPoint.setAttribute('width',2*r);
+    hoverPoint.setAttribute('height',2*r);
+  }
+  function setAnchorSelection(points) {
+    boxPoints = points;
+    sel = -1; node = seg = null; boxNotice = '';
+    if (!boxMode && points.length===1) {
+      const {pi,si,ni} = points[0];
+      boxPoints = [];
+      sel = pi; node = {si,ni};
+    }
+  }
+  function toggleAnchor(point) {
+    const points = node && sel>=0 ? [{pi:sel,...node}] : boxPoints.slice();
+    const index = points.findIndex(p=>p.pi===point.pi && p.si===point.si && p.ni===point.ni);
+    if (index<0) points.push(point);
+    else points.splice(index,1);
+    pointReview?.invalidate();
+    setAnchorSelection(points);
   }
   function updateSelectionOutline(event) {
     const q = toSvg(event);
@@ -945,10 +986,7 @@
   function selectRegion(event) {
     updateSelectionOutline(event);
     const hits = [];
-    if (act.type==='box' && Math.hypot(event.clientX-act.x,event.clientY-act.y)<3) {
-      const point = nearestAnchor(toSvg(event));
-      if (point) hits.push(point);
-    } else if (act.marquee) {
+    if (act.marquee) {
       const region = act.marquee, {x,y,width,height} = region.getBBox();
       eachAnchor(([px,py],pi,si,ni)=>{
         if (px>=x && py>=y && px<=x+width && py<=y+height && region.isPointInFill(new DOMPoint(px,py))) {
@@ -969,28 +1007,30 @@
     boxNotice = '';
   }
   function clickArtwork() {
-    clearBoxSelection();
     const pi = act.target.dataset?.pi;
+    if (pi===undefined) {
+      clearBoxSelection();
+      sel = -1; node = seg = null;
+      return;
+    }
+    if (boxPoints.length) return;
+    clearBoxSelection();
     const P = cur();
     const hit = P ? nearest(P,act.q) : null;
     if (P && hit && hit.d<6*pxUnit()) { seg = {si:hit.si,k:hit.k,t:hit.t}; node = null; }
-    else if (pi!==undefined && paths[+pi].editable) { sel = +pi; node = seg = null; }
-    else if (pi===undefined && !act.target.classList?.contains('ed-hl')) { sel = -1; node = seg = null; }
+    else if (paths[+pi].editable) { sel = +pi; node = seg = null; }
   }
   svg.addEventListener('pointerdown', (e) => {
     if (act || (e.button !== 0 && e.button !== 1)) return;
+    axisCommand = null;
+    showHoveredAnchor(null);
     const t = e.target, q = toSvg(e);
     if (e.button===0 && (e.ctrlKey || e.metaKey)) {
       e.preventDefault();
       svg.focus({preventScroll:true});
       const closest = nearestAnchor(q);
       if (!closest) return;
-      if (!multiSelected() && node && sel>=0) boxPoints.push({pi:sel,...node});
-      const index = boxPoints.findIndex(p=>p.pi===closest.pi && p.si===closest.si && p.ni===closest.ni);
-      if (index<0) boxPoints.push(closest);
-      else boxPoints.splice(index,1);
-      pointReview?.invalidate();
-      sel = -1; node = seg = null; boxNotice = '';
+      toggleAnchor(closest);
       draw();
       return;
     }
@@ -1000,21 +1040,8 @@
       act = {type:'pan',id:e.pointerId,x:e.clientX,y:e.clientY,moved:false};
       return;
     }
-    if (boxMode) {
-      svg.focus({preventScroll:true});
-      const marquee = mk('rect',{x:q[0],y:q[1],width:0,height:0,class:'ed-marquee'});
-      svg.append(marquee);
-      act = {type:'box',id:e.pointerId,q,x:e.clientX,y:e.clientY,additive:e.shiftKey,marquee};
-      return;
-    }
     const P = cur();
-    if (P && e.button === 0 && t.dataset.ni !== undefined) {
-      node = { si: +t.dataset.si, ni: +t.dataset.ni }; seg = null;
-      act = { type: 'node', id:e.pointerId, q, saved: false };
-      draw();
-      return;
-    }
-    if (P && e.button === 0 && t.dataset.h) {
+    if (P && !boxMode && t.dataset.h) {
       const si = +t.dataset.si, k = +t.dataset.k, h = t.dataset.h, sp = P.subs[si];
       // The handle belongs to the point at the start (c1) or end (c2) of its segment.
       const n = sp.nodes.length, ni = h === 'c1' ? k : (k + 1) % n;
@@ -1030,10 +1057,26 @@
       return;
     }
     svg.focus({preventScroll:true});
+    const point = P && t.dataset.ni!==undefined ? {pi:sel,si:+t.dataset.si,ni:+t.dataset.ni} : nearestAnchor(q);
+    if (point) {
+      act = {type:'node',id:e.pointerId,point,q,x:e.clientX,y:e.clientY,saved:false};
+      return;
+    }
+    if (boxMode) {
+      const marquee = mk('rect',{x:q[0],y:q[1],width:0,height:0,class:'ed-marquee'});
+      svg.append(marquee);
+      act = {type:'box',id:e.pointerId,q,x:e.clientX,y:e.clientY,additive:e.shiftKey,marquee,target:t};
+      return;
+    }
     act = {type:'lasso',id:e.pointerId,x:e.clientX,y:e.clientY,additive:e.shiftKey,target:t,q,points:[q],moved:false};
   });
+  svg.addEventListener('pointerleave', () => showHoveredAnchor(null));
   svg.addEventListener('pointermove', (e) => {
-    if (!act || e.pointerId!==act.id) return;
+    if (!act) {
+      if (e.pointerType!=='touch') showHoveredAnchor(e.target.dataset?.h ? null : nearestAnchor(toSvg(e)));
+      return;
+    }
+    if (e.pointerId!==act.id) return;
     if (act.type==='box' || act.type==='lasso') {
       updateSelectionOutline(e);
       return;
@@ -1050,31 +1093,43 @@
       setView();
       return;
     }
-    if (!P) return;
     const q = toSvg(e);
-    if (!act.saved) { remember(sel); act.saved = true; }
     if (act.type === 'node') {
-      moveAnchor(P.subs[node.si],node.ni,sub(q,act.q));
+      const {pi,si,ni} = act.point;
+      if (!act.saved) {
+        if (Math.hypot(e.clientX-act.x,e.clientY-act.y)<2) return;
+        remember(pi); act.saved = true;
+        if (!boxPoints.some(p=>p.pi===pi && p.si===si && p.ni===ni)) setAnchorSelection([act.point]);
+      }
+      moveAnchor(paths[pi].subs[si],ni,sub(q,act.q));
       act.q = q;
-    } else if (act.type === 'handle') {
+      refresh(pi);
+    } else if (act.type === 'handle' && P) {
+      if (!act.saved) { remember(sel); act.saved = true; }
       const sp = P.subs[act.si];
       sp.segs[act.k][act.h] = q;
       if (act.pair && !e.altKey) {
         const p = sp.nodes[act.ni], o = sp.segs[act.pair[0]];
         o[act.pair[1]] = sub(p, mul(unit(sub(q, p)), len(sub(o[act.pair[1]], p))));
       }
+      refresh(sel);
     }
-    refresh(sel); draw();
+    draw();
   });
   const up = (e) => {
     if (!act || e.pointerId!==act.id) return;
     if (act.type==='box' || act.type==='lasso') {
       if (e.type==='pointerup') {
         const moved = act.moved || Math.hypot(e.clientX-act.x,e.clientY-act.y)>=3;
-        if (act.type==='box' || moved) selectRegion(e);
-        else clickArtwork();
+        if (moved) selectRegion(e);
+        else if (act.type==='lasso') clickArtwork();
+        else if (act.target.dataset?.pi===undefined) setAnchorSelection([]);
       }
       act.marquee?.remove();
+      draw();
+    }
+    if (act.type==='node' && !act.saved && e.type==='pointerup') {
+      toggleAnchor(act.point);
       draw();
     }
     svg.classList.remove('grab','lasso-selecting');
@@ -1122,6 +1177,25 @@
     if (ed.hidden || $('trace-ai-dialog')?.open || $('trace-guide')?.open || e.isComposing || e.altKey || act) return;
     if (e.target.matches?.('input:not([type=checkbox]), textarea, select, [contenteditable=true]')) return;
     const key = e.key.toLowerCase(), mod = e.ctrlKey || e.metaKey;
+    if (!mod && key==='s' && selectedPair()) {
+      e.preventDefault();
+      if (e.repeat) return;
+      axisCommand = {undoEntry:null};
+      if (makeStraight()) axisCommand.undoEntry = undo.at(-1);
+      else draw();
+      return;
+    }
+    if (!mod && (key==='v' || key==='h') && axisCommand) {
+      e.preventDefault();
+      const chord = axisCommand;
+      axisCommand = null;
+      if (!makeStraight(key,chord)) draw();
+      return;
+    }
+    if (axisCommand && !['shift','control','meta'].includes(key)) {
+      axisCommand = null;
+      draw();
+    }
     const command = mod ? (key === 'z' ? (e.shiftKey ? 'redo' : 'undo') : key === 'y' ? 'redo' : null)
       : ({b:'box-select', s:multiSelected() ? 'straight' : 'smooth', c:'curve', l:'straight', i:'add', f:'fit-shape', '0':'fit',
           delete:e.shiftKey ? 'delete-shape' : 'delete', backspace:'delete'})[key];

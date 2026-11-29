@@ -125,6 +125,29 @@ async function exercise() {
   $('ed-undo').click();
   check(path.getAttribute('d')===curveBefore && open.getAttribute('d')===openBefore,'One undo must restore both shapes');
   clear();
+  click(svg,100,40); click(svg,85,20);
+  check(svg.querySelectorAll('.ed-box-selected').length===2,'Plain clicks must add multiple anchors');
+  function key(key) {
+    svg.dispatchEvent(new KeyboardEvent('keydown',{key,bubbles:true,cancelable:true}));
+  }
+  key('s'); key('v');
+  check(open.getAttribute('d')==='M100 20L100 40','S then V must pin the first selected point');
+  $('ed-undo').click();
+  check(open.getAttribute('d')===openBefore,'Undo must restore both alignment and removed points');
+  key('s'); key('h');
+  check(open.getAttribute('d')==='M85 40L100 40','S then H must pin the first selected point');
+  $('ed-undo').click();
+  click(svg,6,96);
+  check(!svg.querySelector('.ed-box-selected, .ed-node.on'),'Clicking empty space did not clear the selection');
+  const p=new DOMPoint(10,20).matrixTransform(svg.getScreenCTM());
+  svg.dispatchEvent(new PointerEvent('pointermove',{bubbles:true,pointerType:'mouse',clientX:p.x,clientY:p.y}));
+  check(svg.classList.contains('hovering-anchor'),'An anchor did not respond to hover');
+  drag([[10,20],[15,24],[15,24]]);
+  check(path.getAttribute('d').startsWith('M15 24C') && svg.getAttribute('viewBox')===fitView,
+    'Left-drag on an anchor should move that point without panning or drawing a selection');
+  $('ed-undo').click();
+  check(path.getAttribute('d')===curveBefore,'Undo did not restore a directly dragged anchor');
+  click(svg,6,96);
   click(path,35,40);
   const anchor=svg.querySelector('.ed-node[data-ni="0"]');
   check(anchor,'Shape selection did not show anchors');
@@ -165,5 +188,5 @@ const svg='<svg xmlns="http://www.w3.org/2000/svg" width="180" height="100" view
   '<path d="M110 20H150V70H110Z M120 30H140V60H120Z M155 20L170 30L155 40" fill="#122047" fill-rule="evenodd"/>'+
   '<path d="M155 60L165 60L180 60L180 96L145 96L145 60Z" fill="#122047"/></svg>';
 runTraceBrowser(exercise,async()=>({svg,width:180,height:100,duration_ms:20}))
-  .then(()=>console.log('Tools guide and search, freehand/box selection, pan, fixed nudges, lines, straightening, undo and colour export passed.'))
+  .then(()=>console.log('Tools guide, freehand/box and click selection, anchor dragging, fixed nudges, straightening, axis alignment, undo and colour export passed.'))
   .catch(error=>{console.error(error);process.exitCode=1;});

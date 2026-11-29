@@ -277,6 +277,8 @@ body.ed-open { overflow: hidden; }
 .ed-box-toggle[aria-pressed="true"] { background: var(--brand); color: #fff; border-color: var(--brand); }
 .ed-svg:is(.box-selecting,.lasso-selecting), .ed-svg:is(.box-selecting,.lasso-selecting) :is(.ed-path,.ed-closed-fill) { cursor: crosshair; }
 .ed-svg.grab, .ed-svg.grab :is(.ed-path,.ed-closed-fill) { cursor: grabbing; }
+.ed-svg.hovering-anchor, .ed-svg.hovering-anchor :is(.ed-path,.ed-closed-fill) { cursor: move; }
+.ed-hover-anchor { fill:none; stroke:#d67609; stroke-width:1.5; vector-effect:non-scaling-stroke; pointer-events:none; }
 .ed-svg.box-selecting .ed-review-overlay:not(.has-review) { visibility: hidden; }
 .ed-box-anchors { fill: #fff; stroke: #3177b4; stroke-width: 1; pointer-events: none; }
 .ed-box-selected { fill: #1560d2; stroke: white; stroke-width: 1.4; pointer-events: none; }
