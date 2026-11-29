@@ -17,6 +17,8 @@
   const bitmapTools = $('bitmap-tools');
   const bitmapMode = $('bitmap-mode');
   const cutoff = ws.querySelector('[name="threshold"]');
+  const previewBackground = $('preview-background'), previewBgColour = $('preview-bg-colour');
+  const vectorColourMode = $('vector-colour-mode'), previewInk = $('preview-ink-colour');
   const editingBitmap = () => canvas.classList.contains('bitmap');
   const inspecting = () => canvas.classList.contains('inspect');
   const smooth = ws.querySelector('[name="segment_length"]');
@@ -39,6 +41,7 @@
   let again = false;        // settings changed while a trace was running
   let pollTimer = null, autoTimer = null;
   let svgUrl = '', wireUrl = '', sourceUrl = '';
+  let vectorText = '', colouredUrl = '';
   let revision = 0;
   let vectorData = null, restoring = false, resumeTrace = false;
   let settingsTimer, lastSettings = '';
@@ -54,6 +57,9 @@
   const release = (url) => { if (url.startsWith('blob:')) URL.revokeObjectURL(url); };
   const clearVector = () => {
     release(svgUrl); release(wireUrl);
+    release(colouredUrl);
+    vectorText = colouredUrl = '';
+    if (vectorColourMode) $('preview-svg-colour').hidden = true;
     svgUrl = ''; wireUrl = '';
     imgV.removeAttribute('src');
     dl.removeAttribute('href'); dl.hidden = true;
@@ -259,6 +265,12 @@
     auto.checked = wire.checked = false;
     $('compare-opacity').value = '90';
     $('compare-points').checked = true;
+    previewBackground.value = 'auto';
+    previewBgColour.value = '#263342';
+    vectorColourMode.value = 'original';
+    previewInk.value = '#000000';
+    paintPreviewBackground();
+    previewInk.hidden = true;
     applyOverlayDisplay();
     $('swipe').value = '50';
     $('swipe').dispatchEvent(new Event('input'));
@@ -385,7 +397,7 @@
   // ---- "lines only" view: every shape drawn as a thin outline ----
   const showVector = () => {
     if (!svgUrl) return;
-    imgV.src = wire.checked && wireUrl ? wireUrl : svgUrl;
+    imgV.src = wire.checked && wireUrl ? wireUrl : colouredUrl || svgUrl;
   };
   const makeWire = (text) => {
     try {
@@ -403,6 +415,62 @@
     } catch (_) { return ''; }
   };
   wire.addEventListener('change', () => { showVector(); saveSettings(); });
+  function paintPreviewBackground() {
+    if (!previewBackground) return;
+    const mode = previewBackground.value;
+    if (mode === 'auto') delete canvas.dataset.previewBg;
+    else canvas.dataset.previewBg = mode;
+    canvas.style.setProperty('--preview-bg', previewBgColour.value);
+    previewBgColour.hidden = mode !== 'custom';
+  }
+  function recolourSvg(text, colour) {
+    const doc = new DOMParser().parseFromString(text,'image/svg+xml');
+    if (doc.querySelector('parsererror')) return text;
+    function effectivePaint(shape,name) {
+      for (let el=shape;el;el=el.parentElement) {
+        const paint = el.style?.[name] || el.getAttribute(name);
+        if (paint && paint!=='inherit') return paint;
+      }
+      return name==='fill' ? 'black' : 'none';
+    }
+    const shapes = doc.querySelectorAll('path,rect,circle,ellipse,polygon,polyline,line');
+    const root = doc.documentElement;
+    const [, , width, height] = (root.getAttribute('viewBox') || '').split(/[ ,]+/).map(Number);
+    for (const shape of shapes) {
+      if (shape.closest('defs,mask,clipPath,pattern,marker')) continue;
+      // Keep the optional full-canvas paper layer distinct from the ink.
+      if (shapes.length>1 && shape===root.firstElementChild && shape.localName==='rect' &&
+          Number(shape.getAttribute('x'))===0 && Number(shape.getAttribute('y'))===0 &&
+          Number(shape.getAttribute('width'))===width && Number(shape.getAttribute('height'))===height) continue;
+      for (const name of ['fill','stroke']) {
+        if (effectivePaint(shape,name)==='none') continue;
+        if (shape.style?.[name]) shape.style[name] = colour;
+        shape.setAttribute(name,colour);
+      }
+    }
+    return new XMLSerializer().serializeToString(doc);
+  }
+  function paintVector() {
+    if (previewInk) previewInk.hidden = vectorColourMode.value !== 'custom';
+    if (!vectorText || !svgUrl) return;
+    release(colouredUrl);
+    const custom = vectorColourMode?.value === 'custom';
+    const text = custom ? recolourSvg(vectorText,previewInk.value) : vectorText;
+    colouredUrl = custom ? URL.createObjectURL(new Blob([text],{type:'image/svg+xml'})) : '';
+    release(wireUrl);
+    wireUrl = makeWire(text);
+    if (vectorColourMode) {
+      $('preview-svg-colour').hidden = false;
+      dl.href = colouredUrl || svgUrl;
+    }
+    showVector();
+  }
+  for (const input of [previewBackground,previewBgColour]) input?.addEventListener('input', () => {
+    paintPreviewBackground(); saveSettings();
+  });
+  for (const input of [vectorColourMode,previewInk]) input?.addEventListener('input', () => {
+    paintVector(); saveSettings();
+  });
   auto.addEventListener('change', () => {
     if (!auto.checked) { clearTimeout(autoTimer); resumeTrace = busy; }
     saveSettings();
@@ -414,17 +482,16 @@
   ws.addEventListener('st:edited', (e) => {
     lastTraceRevision = revision;
     release(svgUrl);
-    if (wireUrl) URL.revokeObjectURL(wireUrl);
     const editUrl = URL.createObjectURL(new Blob([e.detail.text], { type: 'image/svg+xml' }));
-    wireUrl = makeWire(e.detail.text);
     svgUrl = editUrl;
+    vectorText = e.detail.text;
     dl.href = editUrl;
     dl.setAttribute('download', 'traced-edited.svg');
     if (draft) {
       vectorData = {...vectorData, id:crypto.randomUUID(), name:'traced-edited.svg', text:e.detail.text};
       save({vector:vectorData,editor:null});
     }
-    showVector();
+    paintVector();
     setStatus('Your edits are applied. Download SVG now saves the edited version.', 'ok');
   });
 
@@ -638,7 +705,8 @@
       if (wireUrl) { URL.revokeObjectURL(wireUrl); wireUrl = ''; }
       try {
         const text = job.output.text || await (await fetch(job.output.view_url, { credentials: 'same-origin' })).text();
-        wireUrl = makeWire(text);
+        vectorText = text;
+        paintVector();
         if (draft && !restoring) {
           resumeTrace = false;
           vectorData = {id:crypto.randomUUID(),text,width:job.input.width,height:job.input.height,name:job.output.name,mode:detectedMode};
@@ -669,7 +737,8 @@
     return {preset:presetSel.value, inputs, auto:auto.checked, wire:wire.checked,
       advanced:!!ws.querySelector('.adv')?.open, mode:ws.querySelector('.ws-tabs .on')?.dataset.show,
       swipe:$('swipe').value, opacity:$('compare-opacity')?.value, points:$('compare-points')?.checked,
-      zoom:zoom.snapshot(), resume:resumeTrace, progress:log ? Array.from(log.children,row=>[row.textContent,row.classList.contains('err')]) : undefined};
+      zoom:zoom.snapshot(), resume:resumeTrace, progress:log ? Array.from(log.children,row=>[row.textContent,row.classList.contains('err')]) : undefined,
+      previewColours:previewBackground ? [previewBackground.value,previewBgColour.value,vectorColourMode.value,previewInk.value] : undefined};
   }
   function saveSettings() {
     clearTimeout(settingsTimer);
@@ -684,6 +753,14 @@
   }
   function restoreSettings(s) {
     if (!s) return;
+    if (previewBackground && Array.isArray(s.previewColours)) {
+      const [background,bgColour,vectorMode,inkColour] = s.previewColours;
+      previewBackground.value = ['auto','none','custom'].includes(background) ? background : 'auto';
+      if (/^#[0-9a-f]{6}$/i.test(bgColour)) previewBgColour.value=bgColour;
+      vectorColourMode.value = vectorMode==='custom' ? 'custom' : 'original';
+      if (/^#[0-9a-f]{6}$/i.test(inkColour)) previewInk.value=inkColour;
+      paintPreviewBackground();
+    }
     if (log && Array.isArray(s.progress)) {
       for (const [message,error] of s.progress.slice(-80)) addLog(message,error);
     }

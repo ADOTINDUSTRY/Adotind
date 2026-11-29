@@ -186,6 +186,23 @@ $slider = static function (string $name, array $s): void { ?>
           <label class="check"><input type="checkbox" id="wire" /> Show lines only</label>
         </div>
         <?php if (!empty($page['private_trace'])): ?>
+        <div class="preview-colours" id="preview-colours" aria-label="Preview colours">
+          <label for="preview-background">Preview background</label>
+          <select id="preview-background">
+            <option value="auto">Auto</option>
+            <option value="none">No colour (transparent)</option>
+            <option value="custom">Custom colour</option>
+          </select>
+          <input type="color" id="preview-bg-colour" value="#263342" aria-label="Custom preview background colour" hidden />
+          <div class="preview-svg-colour" id="preview-svg-colour" hidden>
+            <label for="vector-colour-mode">SVG colour</label>
+            <select id="vector-colour-mode">
+              <option value="original">Original colours</option>
+              <option value="custom">Custom colour</option>
+            </select>
+            <input type="color" id="preview-ink-colour" value="#000000" aria-label="Custom SVG colour" hidden />
+          </div>
+        </div>
         <div id="compare-tools" hidden>
           <label>Smoothness <output id="compare-level">3.5</output><input id="compare-smooth" type="range" min="3.5" max="10" step="0.5" value="3.5" /></label>
           <label>Trace opacity<input id="compare-opacity" type="range" min="0" max="100" value="90" /></label>
