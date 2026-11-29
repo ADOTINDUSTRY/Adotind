@@ -239,7 +239,7 @@ $slider = static function (string $name, array $s): void { ?>
       <div class="ed-group">
         <button type="button" class="btn btn-sm" id="ed-undo" title="Undo (Ctrl / Cmd + Z)">Undo</button>
         <button type="button" class="btn btn-sm" id="ed-redo" title="Redo (Ctrl / Cmd + Shift + Z)">Redo</button>
-        <button type="button" class="btn btn-sm ed-box-toggle" id="ed-box-select" aria-pressed="false" title="Drag a box around points. Shift-drag adds to the selection (B)">Box select</button>
+        <button type="button" class="btn btn-sm ed-box-toggle" id="ed-free-select" aria-pressed="false" title="Switch between box and freehand selection (B)">Freehand select</button>
         <button type="button" class="btn btn-sm" id="ed-add" title="Insert a point on the selected segment (I)">Add point</button>
         <button type="button" class="btn btn-sm" id="ed-straight" title="Replace the span between two points with one straight line (S or L)">Straighten segment</button>
         <button type="button" class="btn btn-sm" id="ed-curve" title="Convert to a Bézier curve (C)">Curve</button>
@@ -381,7 +381,7 @@ $slider = static function (string $name, array $s): void { ?>
         <dl>
           <div><dt>Click a shape</dt><dd>Show that shape’s anchors. Click a segment to edit it.</dd></div>
           <div><dt>Click points / Click empty space</dt><dd>Click any point to add or remove it from the selection. Click empty space to clear the selection. Ctrl / Cmd + click also works.</dd></div>
-          <div><dt>Left-drag / B</dt><dd>Draw a freehand lasso to select points. Press B or click Box select for a rectangle. Hold Shift while dragging to add another area.</dd></div>
+          <div><dt>Left-drag / B</dt><dd>Drag a box around points by default. Click Freehand select or press B to switch between a box and a freehand lasso. Hold Shift while dragging to add another area.</dd></div>
           <div><dt>Middle-drag / Scroll</dt><dd>Middle-drag to pan without losing the selection. Scroll to zoom around the pointer.</dd></div>
           <div><dt>Always show points</dt><dd>Show points on every letter and shape. Turn it off to see points when you select a letter. Click a point once to mark it green as reviewed.</dd></div>
           <div><dt>[ / ]</dt><dd>Select the previous or next point, including points on inner contours.</dd></div>
@@ -394,7 +394,7 @@ $slider = static function (string $name, array $s): void { ?>
         <dl>
           <div><dt>Arrow keys / Shift + arrow</dt><dd>Move all selected points and their handles 5 screen pixels. Hold Shift for a 1-pixel move. The screen distance stays fixed at any zoom.</dd></div>
           <div><dt>Drag a point or handle</dt><dd>Hover over an anchor and left-drag to move it, including in Box select. Drag a round handle to reshape its curve. Hold Alt to adjust a handle independently.</dd></div>
-          <div><dt>I / Double-click a line</dt><dd>Insert a point on a selected segment or at the position where you double-click.</dd></div>
+          <div><dt>I / Double-click a line</dt><dd>Insert a point on a selected segment or at the position where you double-click. Double-click an existing point to remove it.</dd></div>
           <div><dt>S / Straighten segment</dt><dd>Select two endpoints to replace the span with one straight line. Points in between are removed. On a closed contour, the shorter route is used for non-adjacent points. With one point, S smooths the join.</dd></div>
           <div><dt>S then V / S then H</dt><dd>Make the selected line vertical or horizontal. The first point you select stays fixed and the second point moves into alignment.</dd></div>
           <div><dt>C / L</dt><dd>Convert the selected segment to a Bézier curve or straighten it.</dd></div>

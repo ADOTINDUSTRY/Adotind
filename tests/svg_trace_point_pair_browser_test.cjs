@@ -94,20 +94,45 @@ async function exercise() {
   }
   $('ed-lines-only').click(); $('ed-fit').click(); clear();
   const fitView=svg.getAttribute('viewBox');
+  const freehand=$('ed-free-select');
+  const doubleClick = (x,y) => {
+    click(svg,x,y); click(svg,x,y);
+    const p = new DOMPoint(x,y).matrixTransform(svg.getScreenCTM());
+    svg.dispatchEvent(new MouseEvent('dblclick',{bubbles:true,button:0,clientX:p.x,clientY:p.y}));
+  };
+  check(svg.classList.contains('box-selecting') && freehand.getAttribute('aria-pressed')==='false',
+    'Box selection must be the default drag mode');
+  const initialLine = open.getAttribute('d');
+  for (const mode of ['box','freehand']) {
+    clear();
+    doubleClick(92.5,20);
+    const withPoint = open.getAttribute('d');
+    check((withPoint.match(/L/g) || []).length===3,'Double-clicking the line must add one node in '+mode);
+    doubleClick(92.5,20);
+    check(open.getAttribute('d')===initialLine,'Double-clicking the existing point must remove it in '+mode);
+    $('ed-undo').click();
+    check(open.getAttribute('d')===withPoint,'Undo must restore the removed point');
+    $('ed-undo').click();
+    check(open.getAttribute('d')===initialLine,'One undo must reverse insertion');
+    freehand.click();
+  }
+  freehand.click();
+  check(freehand.getAttribute('aria-pressed')==='true' && !svg.classList.contains('box-selecting'),'Freehand button did not switch modes');
+  clear();
   drag([[2,12],[76,12],[76,35],[28,35],[28,81],[2,81],[2,12]]);
   check(svg.querySelectorAll('.ed-box-selected').length===3 && svg.getAttribute('viewBox')===fitView,
     'Freehand drag must select only the points inside the loop and keep the view fixed');
   drag([[44,67],[63,67],[65,87],[44,88],[44,67]],{shiftKey:true});
   check(svg.querySelectorAll('.ed-box-selected').length===4,'Shift-lasso should add the enclosed point');
   clear();
-  $('ed-box-select').click();
+  freehand.click();
   drag([[2,12],[76,80],[76,81]]);
   check(svg.querySelectorAll('.ed-box-selected').length===4 && svg.getAttribute('viewBox')===fitView,
     'Box select must use the rectangle and keep the view fixed');
   drag([[20,40],[45,50],[47,51]],{button:1});
   check(svg.getAttribute('viewBox')!==fitView && svg.querySelectorAll('.ed-box-selected').length===4,
     'Middle-drag must pan even in box mode and keep the selection');
-  $('ed-box-select').click(); $('ed-fit').click();
+  clear(); $('ed-fit').click();
   function markerPositions() {
     return [...svg.querySelectorAll('.ed-box-selected')].map(marker=>{
       const x=Number(marker.getAttribute('x'))+Number(marker.getAttribute('width'))/2;

@@ -84,7 +84,7 @@ async function exercise() {
   const exported = [...new DOMParser().parseFromString(svg,'image/svg+xml').querySelectorAll('path')].map(p=>p.getAttribute('d'));
   expect(exported[0]===after[0] && JSON.stringify(coordinates(exported[1]))===JSON.stringify(coordinates(after[1])),
     'Downloaded SVG must contain approved source alignment and preserve the neighbor');
-  $('edit').click(); $('ed-box-select').click();
+  $('edit').click();
   const drawing=$('ed-svg');
   function box(x,y,shiftKey) {
     function pointer(type,dx,dy) {
@@ -103,7 +103,7 @@ async function exercise() {
   expect(boxed[0]===after[0],'Box review changed an already corrected contour');
   expect(Math.hypot(restoredNeighbor[0][0]-720,restoredNeighbor[0][1]-160)<=7,'The boxed corner of the second shape was not aligned');
   $('ed-undo').click();
-  if ($('ed-box-select').getAttribute('aria-pressed')==='true') $('ed-box-select').click();
+  drawing.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
   clickDrawing(document.querySelectorAll('.ed-path')[1]);
   clickDrawing(document.querySelector('.ed-node[data-ni="0"]'));
   const prior=paths();

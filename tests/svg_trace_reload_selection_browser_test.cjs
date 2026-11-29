@@ -65,8 +65,7 @@ async function exercise() {
     click(25,60);
     $('ed-show-points').click();
     expect(svg.querySelector('.ed-box-anchors.ed-reviewed'),'A reviewed point must stay green after deselection');
-    $('ed-box-select').click();
-    expect($('ed-box-select').getAttribute('aria-pressed') === 'true', 'Selection tool did not activate');
+    expect(svg.classList.contains('box-selecting'), 'Box selection should be active by default');
     pointer('pointerdown',65,80); pointer('pointermove',55,8); pointer('pointerup',55,8);
     expect(svg.querySelectorAll('.ed-box-selected').length === 2, 'Reverse-direction drag across two contours should select two points');
     svg.dispatchEvent(new KeyboardEvent('keydown',{key:'Delete',bubbles:true}));

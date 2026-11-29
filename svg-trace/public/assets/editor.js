@@ -202,9 +202,9 @@
   let sel = -1;            // selected path index
   let node = null;         // { si, ni }
   let seg = null;          // { si, k }
-  let boxMode = false, boxPoints = [], boxNotice = '';
+  let freehand = false, boxPoints = [], boxNotice = '';
   let axisCommand = null;
-  const multiSelected = () => boxMode || boxPoints.length>0;
+  const multiSelected = () => boxPoints.length>0;
   function selectedPair() {
     if (boxPoints.length!==2) return null;
     const [a,b] = boxPoints;
@@ -239,17 +239,15 @@
     return spanLength(first,second)<=spanLength(second,first) ? [first,second] : [second,first];
   }
   function clearBoxSelection() {
-    boxMode = false;
     boxPoints = [];
     boxNotice = '';
     axisCommand = null;
   }
   // These values are also used by history and the tab's saved editing session.
-  const captureBoxSelection = () => ({boxMode, points:boxPoints.map(p => ({...p}))});
+  const captureBoxSelection = () => ({points:boxPoints.map(p => ({...p}))});
   function restoreBoxSelection(state) {
     clearBoxSelection();
     if (!state) return;
-    boxMode = !!state.boxMode;
     const seen = new Set();
     for (const p of Array.isArray(state.points) ? state.points : []) {
       if (!p || ![p.pi,p.si,p.ni].every(Number.isInteger)) continue;
@@ -374,9 +372,9 @@
     const P = paths[sel];
     const multiple = multiSelected(), pair = selectedPair();
     const active = !multiple && P?.editable && !P.removed;
-    $('ed-box-select').setAttribute('aria-pressed', String(boxMode));
+    $('ed-free-select').setAttribute('aria-pressed', String(freehand));
     $('ed-show-points').setAttribute('aria-pressed', String(alwaysShowPoints));
-    svg.classList.toggle('box-selecting',boxMode);
+    svg.classList.toggle('box-selecting',!freehand);
     $('ed-undo').disabled = !undo.length; $('ed-redo').disabled = !redo.length;
     $('ed-add').disabled = !active || !seg;
     $('ed-delete').disabled = multiple ? !boxPoints.length : !active || !node || P.subs[node.si].nodes.length <= 2;
@@ -389,16 +387,16 @@
     if (multiple) {
       drawBoxPoints(pxUnit());
       const count = boxPoints.length;
-      info.textContent = (boxNotice ? boxNotice + ' ' : '') + (count
-        ? count + (count === 1 ? ' point selected. ' : ' points selected. ') +
-          (pair ? (axisCommand ? 'Press V for vertical or H for horizontal. The first point stays fixed.' :
-            'Press S for a straight line, then V or H to align it.') : 'Click points to change the selection.')
-        : 'Drag a box or click points to select them.');
+      info.textContent = (boxNotice ? boxNotice + ' ' : '') +
+        count + (count === 1 ? ' point selected. ' : ' points selected. ') +
+        (pair ? (axisCommand ? 'Press V for vertical or H for horizontal. The first point stays fixed.' :
+          'Press S for a straight line, then V or H to align it.') : 'Click points to change the selection.');
       return;
     }
     if (alwaysShowPoints) drawAllAnchors(pxUnit(),sel);
     if (!P || P.removed) {
-      info.textContent = `${total.toLocaleString()} points. Click points to select them, or drag a freehand loop around them.`;
+      const gesture = freehand ? 'drag a freehand loop' : 'drag a box';
+      info.textContent = boxNotice || `${total.toLocaleString()} points. Click points to select them, or ${gesture} around them.`;
       return;
     }
     const u = pxUnit();
@@ -478,6 +476,7 @@
     });
     restorePointMarks(savedPointMarks);
     sel = -1; node = seg = null; undo = []; redo = []; changed = false;
+    freehand = false;
     clearBoxSelection();
     showOriginal();
     ed.hidden = false;
@@ -528,7 +527,7 @@
       if (path.dirty || path.removed) edits.push({ pi, subs:path.subs, removed:path.removed });
     });
     return {version:1, base:sourceStamp(), edits, undo, redo, view, sel, node, seg, pointMarks:capturePointMarks(),
-      showOriginal:showOrig.checked, linesOnly, alwaysShowPoints, box:captureBoxSelection(),
+      showOriginal:showOrig.checked, linesOnly, alwaysShowPoints, freehand, box:captureBoxSelection(),
       review:pointReview?.captureDraft()};
   }
   function scheduleEditorDraft() {
@@ -563,6 +562,7 @@
     showOriginal();
     setLinesOnly(!!saved.linesOnly);
     alwaysShowPoints = !!saved.alwaysShowPoints;
+    freehand = saved.freehand === true;
     pointReview?.restoreDraft(saved.review);
     if (Array.isArray(saved.view) && saved.view.length === 4 && saved.view.every(Number.isFinite) && saved.view[2] > 0 && saved.view[3] > 0) {
       view = saved.view.slice();
@@ -850,34 +850,42 @@
     if (protectedPoints.length) boxNotice += ' Select the whole contour to remove it, or leave at least 3 points on a closed contour and 2 on an open line.';
     draw();
   }
+  function deletePoint({pi,si,ni}) {
+    const sp = paths[pi].subs[si], n = sp.nodes.length;
+    if (n<=2) return;
+    remember(pi);
+    if (!sp.closed && (ni===0 || ni===n-1)) {
+      if (ni===0) { sp.nodes.shift(); sp.segs.shift(); }
+      else { sp.nodes.pop(); sp.segs.pop(); }
+    } else {
+      const [inK,outK] = around(sp,ni), A = sp.segs[inK], B = sp.segs[outK];
+      const prev = sp.nodes[inK], point = sp.nodes[ni], next = sp.nodes[(ni+1)%n];
+      const length = (len(sub(point,prev)) + len(sub(next,point))) / 3;
+      sp.segs[inK] = A.t==='L' && B.t==='L' ? {t:'L'} : {
+        t:'C', c1:add(prev,mul(tangentAt(prev,A,point,0),length)),
+        c2:sub(next,mul(tangentAt(point,B,next,1),length)),
+      };
+      sp.segs.splice(outK,1);
+      sp.nodes.splice(ni,1);
+    }
+    sp.reviewed?.splice(ni,1);
+    clearBoxSelection();
+    sel = pi; node = seg = null;
+    refresh(pi);
+    draw();
+  }
   const del = (wholeShape = false) => {
     if (multiSelected()) { if (!wholeShape) deleteBoxPoints(); return; }
     const P = cur();
-    if (!P || (!wholeShape && (!node || P.subs[node.si].nodes.length <= 2))) return;
-    const pi = sel;
-    remember(sel);
-    if (wholeShape) {
-      P.removed = true;
-      sel = -1; node = seg = null;
-    } else {
-      const sp = P.subs[node.si], n = sp.nodes.length, i = node.ni;
-      if (!sp.closed && (i === 0 || i === n - 1)) {
-        if (i === 0) { sp.nodes.shift(); sp.segs.shift(); } else { sp.nodes.pop(); sp.segs.pop(); }
-      } else {
-        const [inK, outK] = around(sp, i), A = sp.segs[inK], B = sp.segs[outK];
-        const prev = sp.nodes[inK], next = sp.nodes[(i + 1) % n];
-        const length = (len(sub(sp.nodes[i], prev)) + len(sub(next, sp.nodes[i]))) / 3;
-        const merged = A.t === 'L' && B.t === 'L' ? { t: 'L' } : {
-          t: 'C', c1: add(prev, mul(tangentAt(prev, A, sp.nodes[i], 0), length)),
-          c2: sub(next, mul(tangentAt(sp.nodes[i], B, next, 1), length)),
-        };
-        sp.segs[inK] = merged;
-        sp.segs.splice(outK, 1);
-        sp.nodes.splice(i, 1);
-      }
-      sp.reviewed?.splice(i,1);
-      node = null; seg = null;
+    if (!P) return;
+    if (!wholeShape) {
+      if (node) deletePoint({pi:sel,...node});
+      return;
     }
+    const pi = sel;
+    remember(pi);
+    P.removed = true;
+    sel = -1; node = seg = null;
     refresh(pi);
     draw();
   };
@@ -995,17 +1003,11 @@
 
   // ---------- pointer ----------
   let act = null;
-  function toggleBoxMode() {
-    const enable = !boxMode;
-    if (enable) pointReview?.invalidate();
-    clearBoxSelection();
-    boxMode = enable;
-    node = seg = null;
-    sel = -1;
+  $('ed-free-select').addEventListener('click', () => {
+    freehand = !freehand;
     svg.focus({preventScroll:true});
     draw();
-  }
-  $('ed-box-select').addEventListener('click', toggleBoxMode);
+  });
   function eachAnchor(visit) {
     paths.forEach((path,pi)=>{
       if (path.editable && !path.removed) {
@@ -1034,7 +1036,7 @@
   function setAnchorSelection(points) {
     boxPoints = points;
     sel = -1; node = seg = null; boxNotice = '';
-    if (!boxMode && points.length===1) {
+    if (points.length===1) {
       const {pi,si,ni} = points[0];
       boxPoints = [];
       sel = pi; node = {si,ni};
@@ -1128,7 +1130,7 @@
       return;
     }
     const P = cur();
-    if (P && !boxMode && t.dataset.h) {
+    if (P && t.dataset.h) {
       const si = +t.dataset.si, k = +t.dataset.k, h = t.dataset.h, sp = P.subs[si];
       // The handle belongs to the point at the start (c1) or end (c2) of its segment.
       const n = sp.nodes.length, ni = h === 'c1' ? k : (k + 1) % n;
@@ -1145,12 +1147,12 @@
     }
     svg.focus({preventScroll:true});
     const point = P && t.dataset.ni!==undefined ? {pi:sel,si:+t.dataset.si,ni:+t.dataset.ni} :
-      nearestAnchor(q,boxMode || e.shiftKey ? 8 : ANCHOR_HIT_PX);
+      nearestAnchor(q,!freehand || e.shiftKey ? 8 : ANCHOR_HIT_PX);
     if (point) {
       act = {type:'node',id:e.pointerId,point,q,x:e.clientX,y:e.clientY,saved:false};
       return;
     }
-    if (boxMode) {
+    if (!freehand) {
       const marquee = mk('rect',{x:q[0],y:q[1],width:0,height:0,class:'ed-marquee'});
       svg.append(marquee);
       act = {type:'box',id:e.pointerId,q,x:e.clientX,y:e.clientY,additive:e.shiftKey,marquee,target:t};
@@ -1214,8 +1216,7 @@
         else {
           const point = nearestAnchor(act.q);
           if (point) toggleAnchor(point);
-          else if (act.type==='lasso') clickArtwork();
-          else if (act.target.dataset?.pi===undefined) setAnchorSelection([]);
+          else clickArtwork();
         }
       }
       act.marquee?.remove();
@@ -1234,21 +1235,24 @@
   svg.addEventListener('lostpointercapture', up);
   svg.addEventListener('auxclick', e => { if (e.button===1) e.preventDefault(); });
   const insertPoint = (hit) => {
-    const P = cur();
-    if (!P || !hit) return;
-    remember(sel);
-    const sp = P.subs[hit.si], [a, b] = segEnds(sp, hit.k), [s1, mid, s2] = split(a, sp.segs[hit.k], b, Math.min(0.98, Math.max(0.02, hit.t)));
-    sp.segs.splice(hit.k, 1, s1, s2);
-    sp.nodes.splice(hit.k + 1, 0, mid);
-    sp.reviewed?.splice(hit.k + 1, 0, false);
-    node = { si: hit.si, ni: hit.k + 1 }; seg = null;
-    refresh(sel); draw();
+    if (!hit) return;
+    const {pi=sel,si,k,t} = hit;
+    const sp = paths[pi].subs[si], [a,b] = segEnds(sp,k);
+    const [s1,mid,s2] = split(a,sp.segs[k],b,Math.min(.98,Math.max(.02,t)));
+    remember(pi);
+    sp.segs.splice(k,1,s1,s2);
+    sp.nodes.splice(k+1,0,mid);
+    sp.reviewed?.splice(k+1,0,false);
+    clearBoxSelection();
+    sel = pi; node = {si,ni:k+1}; seg = null;
+    refresh(pi); draw();
   };
   $('ed-add').addEventListener('click', () => insertPoint(seg));
   svg.addEventListener('dblclick', (e) => {
-    if (boxMode) return;
-    const hit = cur() && nearest(cur(), toSvg(e),EDGE_HIT_PX*pxUnit());
-    if (hit) insertPoint(hit);
+    if (e.button!==0 || e.ctrlKey || e.metaKey || e.shiftKey || e.target.dataset?.h) return;
+    const q = toSvg(e), anchor = nearestAnchor(q);
+    if (anchor) deletePoint(anchor);
+    else insertPoint(nearestEdge(q));
   });
   svg.addEventListener('wheel', (e) => {
     e.preventDefault();
@@ -1291,7 +1295,7 @@
       draw();
     }
     const command = mod ? (key === 'z' ? (e.shiftKey ? 'redo' : 'undo') : key === 'y' ? 'redo' : null)
-      : ({b:'box-select', s:multiSelected() ? 'straight' : 'smooth', c:'curve', l:'straight', i:'add', f:'fit-shape', '0':'fit',
+      : ({b:'free-select', s:multiSelected() ? 'straight' : 'smooth', c:'curve', l:'straight', i:'add', f:'fit-shape', '0':'fit',
           delete:e.shiftKey ? 'delete-shape' : 'delete', backspace:'delete'})[key];
     if (command) { e.preventDefault(); if (!e.repeat) $('ed-' + command).click(); return; }
     if (mod) return;

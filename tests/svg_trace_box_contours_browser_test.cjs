@@ -10,8 +10,8 @@ async function exercise() {
     '<path id="redundant" d="M40 65 L55 65 L70 65 L70 80 L40 80 Z"/></svg>';
   $('ws').dispatchEvent(new CustomEvent('st:result',{detail:{text:source}}));
   $('edit').click();
-  $('ed-box-select').click();
   const svg = $('ed-svg');
+  expect(svg.classList.contains('box-selecting'),'A fresh editor must start in box selection mode');
   const visiblePaths = () => [...svg.querySelectorAll('.ed-path')]
     .filter(el => el.style.display !== 'none').map(el => el.getAttribute('d'));
   const original = visiblePaths();
