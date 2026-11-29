@@ -197,10 +197,34 @@
     if (boxPoints.length!==2) return null;
     const [a,b] = boxPoints;
     if (a.pi!==b.pi || a.si!==b.si) return null;
-    const contour = paths[a.pi].subs[a.si];
-    if (around(contour,b.ni)[0]===a.ni) return {pi:a.pi,si:a.si,k:a.ni};
-    if (around(contour,a.ni)[0]===b.ni) return {pi:b.pi,si:b.si,k:b.ni};
-    return null;
+    return {pi:a.pi,si:a.si,first:a.ni,second:b.ni};
+  }
+  function straighteningSpan(contour, first, second) {
+    if (around(contour,second)[0]===first) return [first,second];
+    if (around(contour,first)[0]===second) return [second,first];
+    if (!contour.closed) return [Math.min(first,second),Math.max(first,second)];
+
+    // On a loop, favour the shorter route along the drawing. A short,
+    // densely traced edge may have more points than the other side.
+    const count = contour.nodes.length;
+    function spanLength(start,end) {
+      let length = 0;
+      for (let i=start;i!==end;i=(i+1)%count) {
+        const [a,b] = segEnds(contour,i), segment = contour.segs[i];
+        if (segment.t==='L') {
+          length += len(sub(b,a));
+          continue;
+        }
+        let previous = a;
+        for (let j=1;j<=12;j++) {
+          const current = pointAt(a,segment,b,j/12);
+          length += len(sub(current,previous));
+          previous = current;
+        }
+      }
+      return length;
+    }
+    return spanLength(first,second)<=spanLength(second,first) ? [first,second] : [second,first];
   }
   function clearBoxSelection() {
     boxMode = false;
@@ -321,7 +345,7 @@
       const count = boxPoints.length;
       info.textContent = (boxNotice ? boxNotice + ' ' : '') + (count
         ? count + (count === 1 ? ' point selected. ' : ' points selected. ') +
-          (pair ? 'Press S to straighten the segment.' : 'Ctrl-click to change the selection.')
+          (pair ? 'Press S to make one straight line between them.' : 'Ctrl-click to change the selection.')
         : 'Drag a box or Ctrl-click to select points.');
       return;
     }
@@ -629,11 +653,20 @@
   const makeStraight = () => {
     const pair = selectedPair();
     if (pair) {
-      const {pi,si,k} = pair;
-      const segment = paths[pi].subs[si].segs[k];
-      if (segment.t==='L') return;
+      const {pi,si,first,second} = pair;
+      const contour = paths[pi].subs[si];
+      const [start,end] = straighteningSpan(contour,first,second);
+      const size = contour.nodes.length;
+      const next = i => (i+1)%size;
+      if (next(start)===end && contour.segs[start].t==='L') return;
       remember(pi);
-      paths[pi].subs[si].segs[k] = {t:'L'};
+      const removed = new Set();
+      for (let i=next(start);i!==end;i=next(i)) removed.add(i);
+      const kept = contour.nodes.map((_,i)=>i).filter(i=>!removed.has(i));
+      contour.segs[start] = {t:'L'};
+      contour.segs = contour.segs.filter((_,i)=>!removed.has(i));
+      contour.nodes = kept.map(i=>contour.nodes[i]);
+      boxPoints = [first,second].map(i=>({pi,si,ni:kept.indexOf(i)}));
       refresh(pi); draw();
       return;
     }

@@ -56,15 +56,33 @@ async function exercise() {
   check(path.getAttribute('d').startsWith('M10 20C') && svg.querySelectorAll('.ed-box-selected').length===2,'Undo lost the curve or selection');
   $('ed-straight').click();
   check(path.getAttribute('d')===straight,'Straighten segment button did not replace the curve');
+  const clear = () => svg.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
+  clear();
+  click(svg,100,40,true); click(svg,85,20,true);
+  check(!$('ed-straight').disabled,'Non-adjacent endpoints should enable straightening');
+  $('ed-straight').click();
+  check(open.getAttribute('d')==='M85 20L100 40','Open path kept an intermediate point');
+  clear();
+  const loop=svg.querySelector('.ed-path[data-pi="3"]');
+  click(svg,180,60,true); click(svg,145,60,true);
+  svg.dispatchEvent(new KeyboardEvent('keydown',{key:'s',bubbles:true,cancelable:true}));
+  const wrapped='M180 60L180 96L145 96L145 60L180 60Z';
+  check(loop.getAttribute('d')===wrapped,'Closed contour did not straighten the shorter route through its start');
+  $('ed-undo').click();
+  check(loop.getAttribute('d').startsWith('M155 60L165 60') &&
+    svg.querySelectorAll('.ed-box-selected').length===2,'Undo failed to restore intermediate points');
+  $('ed-straight').click();
   $('ed-apply').click();
   const downloaded=await (await fetch($('download').href)).text();
-  check(downloaded.includes(straight) && downloaded.includes('fill="#cc3971"'),'Edited download lost geometry or custom colour');
+  check(downloaded.includes(straight) && downloaded.includes(wrapped) && downloaded.includes('M85 20L100 40') &&
+    downloaded.includes('fill="#cc3971"'),'Edited download lost geometry or custom colour');
 }
 
 const svg='<svg xmlns="http://www.w3.org/2000/svg" width="180" height="100" viewBox="0 0 180 100">'+
   '<path d="M10 20C30 11 56 7 70 30C90 43 70 73 52 78L11 75Z" fill="#122047"/>'+
   '<path d="M85 20L100 20L100 40" fill="#122047"/>'+
-  '<path d="M110 20H150V70H110Z M120 30H140V60H120Z M155 20L170 30L155 40" fill="#122047" fill-rule="evenodd"/></svg>';
+  '<path d="M110 20H150V70H110Z M120 30H140V60H120Z M155 20L170 30L155 40" fill="#122047" fill-rule="evenodd"/>'+
+  '<path d="M155 60L165 60L180 60L180 96L145 96L145 60Z" fill="#122047"/></svg>';
 runTraceBrowser(exercise,async()=>({svg,width:180,height:100,duration_ms:20}))
   .then(()=>console.log('Lines only, closed fills, compound holes, Ctrl-click, straightening, undo and colour export passed.'))
   .catch(error=>{console.error(error);process.exitCode=1;});
