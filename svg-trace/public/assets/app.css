@@ -277,7 +277,9 @@ body.ed-open { overflow: hidden; }
 .ed-node { fill: #fff; stroke: #1e6bff; stroke-width: 1.5; cursor: move; }
 .ed-node.on { fill: #1e6bff; }
 .ed-box-toggle[aria-pressed="true"] { background: var(--brand); color: #fff; border-color: var(--brand); }
-.ed-svg:is(.box-selecting,.lasso-selecting), .ed-svg:is(.box-selecting,.lasso-selecting) :is(.ed-path,.ed-closed-fill) { cursor: crosshair; }
+.ed-svg:is(.box-selecting,.lasso-selecting), .ed-svg:is(.box-selecting,.lasso-selecting) :is(.ed-path,.ed-closed-fill) {
+  cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='25' height='25' viewBox='0 0 25 25'%3E%3Cpath d='M12 3v18M3 12h18' stroke='%23111827' stroke-width='5' stroke-linecap='round'/%3E%3Cpath d='M12 3v18M3 12h18' stroke='%23ffe66d' stroke-width='2' stroke-linecap='round'/%3E%3C/svg%3E") 12 12, crosshair;
+}
 .ed-svg.grab, .ed-svg.grab :is(.ed-path,.ed-closed-fill) { cursor: grabbing; }
 .ed-svg.hovering-anchor, .ed-svg.hovering-anchor :is(.ed-path,.ed-closed-fill) { cursor: move; }
 .ed-hover-anchor { fill:none; stroke:#d67609; stroke-width:1.5; vector-effect:non-scaling-stroke; pointer-events:none; }
