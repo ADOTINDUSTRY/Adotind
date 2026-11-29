@@ -7,11 +7,12 @@ FROM php:8.4-apache-bookworm
 COPY --from=neon-runtime /usr/local/bin/node /usr/local/bin/node
 COPY --from=trace-engine /tmp/vtracer /usr/local/bin/vtracer
 ENV SVGTRACE_BIN_DIR=/usr/local/bin
+ENV SVGTRACE_PYTHON=/usr/bin/python3
 COPY svg-trace/app/lib/ /opt/adot-svg-trace/app/lib/
 COPY svg-trace/app/views/pages/trace.php /opt/adot-svg-trace/app/views/pages/trace.php
 COPY svg-trace/public/assets/ /opt/adot-svg-trace/public/assets/
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends libjpeg62-turbo-dev libpng-dev libwebp-dev \
+    && apt-get install -y --no-install-recommends libjpeg62-turbo-dev libpng-dev libwebp-dev python3-numpy python3-pil \
     && docker-php-ext-configure gd --with-jpeg --with-webp \
     && docker-php-ext-install -j"$(nproc)" gd \
     && rm -rf /var/lib/apt/lists/* \

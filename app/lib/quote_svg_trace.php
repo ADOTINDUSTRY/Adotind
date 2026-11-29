@@ -122,6 +122,7 @@ function quote_svg_trace_upload(): never
         if (!$art || !str_contains($art, '<path')) quote_svg_trace_json(422, ['error'=>'No curves were found. Adjust the background or threshold and convert again.']);
         quote_svg_trace_json(200, ['svg'=>$art, 'width'=>$prep['source_width'], 'height'=>$prep['source_height'],
             'mode'=>$prep['settings']['colormode'], 'scale'=>$prep['scale'],
+            'bitmap_engine'=>$prep['bitmap_engine'] ?? 'gd',
             'duration_ms'=>(int)((hrtime(true) - $started) / 1e6)]);
     } catch (Throwable $error) {
         error_log('SVG trace failed: ' . $error->getMessage());
@@ -147,6 +148,7 @@ function quote_svg_trace_bitmap(string $png,array $settings,array $prep): never
         imagecolortransparent($image,hexdec(substr($prep['key'],1)));
     }
     header('Content-Type: image/png');
+    header('X-Trace-Bitmap-Engine: '.($prep['bitmap_engine'] ?? 'gd'));
     header('X-Trace-Mode: '.$settings['colormode']);
     header('X-Trace-Palette: '.implode(',',$prep['palette'] ?? []));
     imagepng($image,null,3);

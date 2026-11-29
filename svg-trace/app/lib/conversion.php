@@ -17,6 +17,9 @@ final class StConversion
         // small details such as the holes in letters.
         $engineSettings = $settings;
         $engineSettings['filter_speckle'] = StPrep::speckle((int)$settings['filter_speckle'], (float)$prep['scale']);
+        if (($prep['bitmap_engine'] ?? '') === 'python' && $settings['filter_speckle']>0) {
+            $engineSettings['min_speckle_area'] = (int)ceil(1.25*$prep['scale']**2);
+        }
         $output = $settings['output'] ?? 'fill';
         // Outlines of stacked shapes would show edges hidden underneath others.
         if ($prep['cutout'] || $output === 'outline') {

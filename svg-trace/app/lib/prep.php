@@ -32,7 +32,7 @@ final class StPrep
 
     /**
      * @param array<string,mixed> $s normalised settings
-     * @return array{width:int,height:int,source_width:int,source_height:int,scale:float,key:?string,cutout:bool,colors:int,settings:array,palette?:array,paper?:?array}|null
+     * @return array{width:int,height:int,source_width:int,source_height:int,scale:float,key:?string,cutout:bool,colors:int,settings:array,palette?:array,paper?:?array,bitmap_engine?:string}|null
      */
     public static function prepare(string $src, string $dest, array $s): ?array
     {
@@ -128,23 +128,27 @@ final class StPrep
             // GD's enlargement can replicate source pixels. Interpolate ink
             // coverage at pixel centres before thresholding the smooth edge.
             $sw = max(1,(int)round($w*$scale)); $sh = max(1,(int)round($h*$scale));
-            if ($smart && $w < 1000 && $scale>1) {
-                $scaled = imagescale($img,$sw,$sh,IMG_BICUBIC_FIXED);
-                if ($scaled !== false) $img = $scaled;
-            } elseif ($scale < 1) {
-                $smaller = imagecreatetruecolor($sw,$sh);
-                imagecopyresampled($smaller,$img,0,0,0,0,$sw,$sh,$w,$h);
-                $img = $smaller;
-            }
             $keepEdge = !$lines && ($s['mode'] ?? '') === 'precise';
-            $mask = self::solidMask($img,$sw,$sh,$s['threshold'],$keepEdge,
-                $pixelMode ? 0 : (int)round((255-$cutoff)*0.36*$cleanup/100));
-            if (!imagepng($mask,$dest,1)) {
-                self::$lastError = 'Could not write the prepared silhouette.';
-                return null;
+            $pythonMask = !$pixelMode && self::pythonMask($img,$dest,$sw,$sh,$s['threshold'],$cleanup,$keepEdge);
+            if (!$pythonMask) {
+                if ($smart && $w < 1000 && $scale>1) {
+                    $scaled = imagescale($img,$sw,$sh,IMG_BICUBIC_FIXED);
+                    if ($scaled !== false) $img = $scaled;
+                } elseif ($scale < 1) {
+                    $smaller = imagecreatetruecolor($sw,$sh);
+                    imagecopyresampled($smaller,$img,0,0,0,0,$sw,$sh,$w,$h);
+                    $img = $smaller;
+                }
+                $mask = self::solidMask($img,$sw,$sh,$s['threshold'],$keepEdge,
+                    $pixelMode ? 0 : (int)round((255-$cutoff)*0.36*$cleanup/100));
+                if (!imagepng($mask,$dest,1)) {
+                    self::$lastError = 'Could not write the prepared silhouette.';
+                    return null;
+                }
             }
             return ['width'=>$sw,'height'=>$sh,'source_width'=>$w,'source_height'=>$h,
                 'scale'=>$scale,'key'=>null,'cutout'=>false,'colors'=>2,'settings'=>$s,
+                'bitmap_engine'=>$pythonMask ? 'python' : 'gd',
                 'paper'=>$smart && !$removeBackground ? $paper : null];
         } elseif ($scale !== 1.0) {
             $sw = max(1, (int)round($w * $scale));
@@ -255,6 +259,38 @@ final class StPrep
             'palette' => $paletteHex,
             'settings' => $s,
         ];
+    }
+
+    private static function pythonMask(\GdImage $image,string $dest,int $width,int $height,int $threshold,int $cleanup,bool $fractional): bool
+    {
+        $python = getenv('SVGTRACE_PYTHON');
+        if (!$python || !function_exists('proc_open')) return false;
+        $source = tempnam(sys_get_temp_dir(),'trace-mask-');
+        if ($source === false) return false;
+        try {
+            if (!imagepng($image,$source,1)) return false;
+            $null = PHP_OS_FAMILY === 'Windows' ? 'NUL' : '/dev/null';
+            $command = [$python,__DIR__.'/bitmap_mask.py',$source,$dest,(string)$width,(string)$height,
+                (string)$threshold,(string)$cleanup,$fractional ? '1' : '0'];
+            $process = proc_open($command,[0=>['file',$null,'r'],1=>['file',$null,'w'],2=>['file',$null,'w']],$pipes);
+            if (!is_resource($process)) return false;
+            $deadline = microtime(true)+15;
+            do {
+                $status = proc_get_status($process);
+                if (!$status['running']) break;
+                usleep(20000);
+            } while (microtime(true)<$deadline);
+            if ($status['running']) proc_terminate($process,9);
+            $exit = proc_close($process);
+            clearstatcache(true,$dest);
+            if (!$status['running'] && ($status['exitcode']===0 || $exit===0) && is_file($dest) && filesize($dest)>0) {
+                return true;
+            }
+            error_log('Python SVG bitmap preparation failed. Falling back to GD.');
+            return false;
+        } finally {
+            unlink($source);
+        }
     }
 
     /** Interpolate fractional coverage and return a black-on-white tracing mask. */

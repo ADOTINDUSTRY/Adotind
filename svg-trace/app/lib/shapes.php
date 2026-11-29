@@ -63,7 +63,7 @@ final class StShapes
         unset($rows);
 
         $speckle = max(1, (int)($s['filter_speckle'] ?? 4));
-        $minArea = max(4, $speckle * $speckle);
+        $minArea = max(4, $speckle * $speckle, $s['min_speckle_area'] ?? 0);
         $side = max($w, $h);
         $p = [
             'k' => max(4, (int)round(2 * max(1.0, $scale)) + 2),
