@@ -160,6 +160,7 @@ a { color: var(--brand); }
 .ws-canvas.bitmap { grid-template-columns: 1fr 1fr; }
 .ws-view:has(.ws-canvas.bitmap) :is(.ws-actions,.ws-stats,#wire,.ws-bar label:has(#wire)) { display:none; }
 .ws-canvas:not(.bitmap) #img-bitmap, .ws-canvas.bitmap #img-vector { display:none; }
+.ws-canvas.bitmap.bitmap-bw figure:last-of-type { background:#fff; }
 .bitmap-tools { border:1px solid var(--line); border-radius:var(--radius); padding:10px 12px; margin:0; }
 .bitmap-tools legend { padding:0 5px; font-weight:650; }
 .bitmap-tools .bitmap-ink { display:flex; align-items:center; justify-content:space-between; }

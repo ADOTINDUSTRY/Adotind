@@ -49,6 +49,7 @@ final class StPrep
         $w = imagesx($img);
         $h = imagesy($img);
         $smart = ($s['preset'] ?? '') === 'smart';
+        $cleanup = $s['cleanup'] ?? 50;
         $smartPalette = null;
         $paper = null;
         if ($smart) {
@@ -61,6 +62,7 @@ final class StPrep
                 $smartPalette[array_search(min($distances),$distances,true)] = $paper;
             }
             $ink = self::singleInk($smartPalette,$paper,$sample['alpha']);
+            $forceBlack = $s['colormode'] === 'bw';
             if ($s['colormode'] === 'auto') {
                 $s['colormode'] = $ink === null ? 'color' : 'bw';
             }
@@ -69,7 +71,7 @@ final class StPrep
             }
             if ($s['colormode'] === 'bw') {
                 $s['preset'] = 'solid';
-                $s['ink_color'] = $s['ink_color'] ?? sprintf('#%02x%02x%02x',...($ink ?? [0,0,0]));
+                $s['ink_color'] = $s['ink_color'] ?? sprintf('#%02x%02x%02x',...($forceBlack ? [0,0,0] : ($ink ?? [0,0,0])));
             }
         }
         $bw = ($s['colormode'] ?? 'color') === 'bw';
@@ -136,7 +138,7 @@ final class StPrep
             }
             $keepEdge = !$lines && ($s['mode'] ?? '') === 'precise';
             $mask = self::solidMask($img,$sw,$sh,$s['threshold'],$keepEdge,
-                $pixelMode ? 0 : max(1, (int)round((255-$cutoff)*0.18)));
+                $pixelMode ? 0 : (int)round((255-$cutoff)*0.36*$cleanup/100));
             if (!imagepng($mask,$dest,1)) {
                 self::$lastError = 'Could not write the prepared silhouette.';
                 return null;
@@ -158,8 +160,9 @@ final class StPrep
         $wh = imagesy($img);
 
         $jpeg = $smart && (@getimagesize($src)[2] ?? null) === IMAGETYPE_JPEG;
-        if (!$pixelMode && (!$smart || $jpeg)) {
-            $passes = $smart ? ($scale>=2 ? 2 : 1) : max(1, (int)round($scale));
+        if (!$pixelMode) {
+            $defaultPasses = $smart ? ($jpeg ? ($scale>=2 ? 2 : 1) : 0) : max(1, (int)round($scale));
+            $passes = (int)round($defaultPasses*$cleanup/50) + ($smart && !$jpeg && $cleanup>50 ? 1 : 0);
             for ($i = 0; $i < $passes; $i++) {
                 imagefilter($img, IMG_FILTER_GAUSSIAN_BLUR);
             }

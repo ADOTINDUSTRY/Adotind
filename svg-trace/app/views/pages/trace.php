@@ -56,6 +56,41 @@ $slider = static function (string $name, array $s): void { ?>
         <span class="progress" id="progress" hidden><span></span></span>
       </label>
 
+      <?php if ($privateTrace): ?>
+      <button type="button" id="edit-bitmap" class="btn ws-go" aria-controls="bitmap-tools" aria-expanded="false">Edit bitmap first</button>
+      <fieldset class="bitmap-tools" id="bitmap-tools" hidden>
+        <legend>Bitmap adjustments</legend>
+        <label class="field">
+          <span>Bitmap mode</span>
+          <select id="bitmap-mode">
+            <option value="auto">Auto</option>
+            <option value="color">Colour layers</option>
+            <option value="bw">Black &amp; white</option>
+          </select>
+        </label>
+        <label class="field range" data-only="bw">
+          <span>Black / white cut-off <output id="bitmap-cutoff-value">128</output></span>
+          <input id="bitmap-cutoff" type="range" min="1" max="254" value="128" />
+          <small class="muted">Adjust until thin strokes stay connected and letter holes stay open.</small>
+        </label>
+        <label class="field range">
+          <span>Noise cleanup <output id="o-cleanup">50</output></span>
+          <input type="range" name="cleanup" min="0" max="100" value="50" />
+        </label>
+        <label class="field range"><span>Edge sharpening <output id="o-sharpen">0</output></span>
+          <input type="range" name="sharpen" min="0" max="100" value="0" />
+        </label>
+        <label class="field bitmap-ink" data-only="solid"><span>Ink colour</span>
+          <input type="color" name="ink_color" value="#000000" />
+        </label>
+        <div data-only="palette">
+          <label class="field"><span>Replace a colour layer</span><select name="replace_from">
+            <option value="">Keep original colours</option>
+          </select></label>
+          <label class="field bitmap-ink"><span>Replacement colour</span><input type="color" name="replace_to" value="#1465ba" /></label>
+        </div>
+      </fieldset>
+      <?php endif; ?>
       <details class="adv trace-options">
       <summary><?= $privateTrace ? 'Fine-Tune (Optional)' : 'Trace settings' ?></summary>
       <label class="field">
@@ -67,24 +102,6 @@ $slider = static function (string $name, array $s): void { ?>
         </select>
       </label>
 
-      <?php if (!empty($page['private_trace'])): ?>
-      <fieldset class="bitmap-tools">
-        <legend>Bitmap adjustments</legend>
-        <label class="field bitmap-ink" data-only="solid"><span>Ink colour</span>
-          <input type="color" name="ink_color" value="#000000" />
-        </label>
-        <div data-only="palette">
-          <label class="field"><span>Replace a bitmap colour</span><select name="replace_from">
-            <option value="">Keep original colours</option>
-          </select></label>
-          <label class="field bitmap-ink"><span>Replacement colour</span><input type="color" name="replace_to" value="#1465ba" /></label>
-        </div>
-        <label class="field range"><span>Edge sharpening <output id="o-sharpen">0</output></span>
-          <input type="range" name="sharpen" min="0" max="100" value="0" />
-        </label>
-        <button type="button" id="edit-bitmap" class="btn btn-sm">Edit bitmap before tracing</button>
-      </fieldset>
-      <?php endif; ?>
       <div class="field">
         <span>Output</span>
         <div class="seg seg-out" role="group" aria-label="Output">

@@ -88,6 +88,7 @@ final class StEngine
         'colors' => [0, 32, false],        // 0 = automatic
         'threshold' => [1, 254, false],    // black & white cut-off
         'sharpen' => [0, 100, false],
+        'cleanup' => [0, 100, false],
         'remove_bg' => [0, 2, false],     // 0 off, 1 outside only, 2 everywhere
     ];
 

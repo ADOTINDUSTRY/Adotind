@@ -14,6 +14,9 @@
   const figV = imgV.closest('figure');
   const imgBitmap = $('img-bitmap');
   const bitmapTab = ws.querySelector('[data-show="bitmap"]');
+  const bitmapTools = $('bitmap-tools');
+  const bitmapMode = $('bitmap-mode');
+  const cutoff = ws.querySelector('[name="threshold"]');
   const editingBitmap = () => canvas.classList.contains('bitmap');
   const inspecting = () => canvas.classList.contains('inspect');
   const smooth = ws.querySelector('[name="segment_length"]');
@@ -105,10 +108,20 @@
     const smart = presetSel.value === 'smart';
     const selectedMode = value('colormode');
     const mode = selectedMode === 'auto' ? detectedMode : selectedMode;
+    if (bitmapTools) {
+      bitmapTools.hidden = !editingBitmap();
+      $('edit-bitmap').setAttribute('aria-expanded',String(editingBitmap()));
+      bitmapMode.value = selectedMode;
+      bitmapMode.options[0].disabled = !smart;
+      $('bitmap-cutoff').value = cutoff.value;
+      $('bitmap-cutoff-value').textContent = cutoff.value;
+      canvas.classList.toggle('bitmap-bw',selectedMode==='bw');
+    }
     const show = { smart, color: mode !== 'bw', palette: mode === 'color', bw: mode === 'bw',
       shapes: value('output') !== 'centerline', font: presetSel.value === 'font' && mode === 'bw',
       solid: presetSel.value === 'solid' && mode === 'bw' };
-    go.textContent = smart ? (dl.hidden ? 'Trace logo' : 'Trace again') : show.solid ? 'Trace solid logo' : 'Convert to SVG';
+    go.textContent = editingBitmap() ? 'Trace this bitmap' :
+      smart ? (dl.hidden ? 'Trace logo' : 'Trace again') : show.solid ? 'Trace solid logo' : 'Convert to SVG';
     ws.querySelectorAll('[data-only]').forEach((el) => { el.hidden = !show[el.dataset.only]; });
   };
   const scheduleAuto = () => {
@@ -132,6 +145,15 @@
     } else scheduleAuto();
   }));
   applyPreset(presetSel.value);
+  bitmapMode?.addEventListener('change', () => {
+    const radio = ws.querySelector(`input[name="colormode"][value="${bitmapMode.value}"]`);
+    radio.checked = true;
+    radio.dispatchEvent(new Event('input'));
+  });
+  $('bitmap-cutoff')?.addEventListener('input', e => {
+    cutoff.value = e.target.value;
+    cutoff.dispatchEvent(new Event('input'));
+  });
   compareSmooth?.addEventListener('input', () => {
     smooth.value = compareSmooth.value;
     smooth.dispatchEvent(new Event('input'));
@@ -168,7 +190,7 @@
     else imgO.removeAttribute('src'); // shown after the server converts it
     view.hidden = false;
     zoom.fit();
-    const automaticUpload = presetSel.value === 'smart' || auto.checked;
+    const automaticUpload = !editingBitmap() && (presetSel.value === 'smart' || auto.checked);
     setStatus(automaticUpload ? 'Uploading artwork…' : 'Ready. Choose a style and press Convert.',automaticUpload ? 'working' : '');
     refreshGo();
     if (draft) {
@@ -177,7 +199,9 @@
       lastSettings = JSON.stringify(settings);
       save({source:{id:crypto.randomUUID(),name:file.name,file}, vector:null, editor:null, ai:null, settings});
     }
-    if (presetSel.value === 'smart') {
+    if (editingBitmap()) {
+      bitmapTab.click();
+    } else if (presetSel.value === 'smart') {
       ws.querySelector('[data-show="split"]').click();
       convert();
     } else if (bitmapTab && (!auto.checked || editingBitmap())) bitmapTab.click();
@@ -201,6 +225,7 @@
   ws.querySelectorAll('.ws-tabs button').forEach((b) => b.addEventListener('click', () => {
     ws.querySelectorAll('.ws-tabs button').forEach((x) => x.classList.toggle('on', x === b));
     canvas.className = 'ws-canvas ' + b.dataset.show;
+    syncOutputs();
     if ($('compare-tools')) $('compare-tools').hidden = !inspecting();
     if ($('result-caption')) $('result-caption').textContent = editingBitmap() ? 'Prepared bitmap' : 'Vector (SVG)';
     if (editingBitmap() && pendingFile && bitmapRevision !== revision && !restoring) convert('bitmap');
@@ -209,6 +234,11 @@
     saveSettings();
   }));
   $('edit-bitmap')?.addEventListener('click', () => {
+    // An in-flight One-Click result must not switch the workspace out of bitmap editing.
+    if (busy && !preparingBitmap && !editingBitmap()) {
+      revision++;
+      resumeTrace = false;
+    }
     bitmapTab.click();
     if (!pendingFile) fileInput.click();
   });
