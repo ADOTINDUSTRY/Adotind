@@ -131,14 +131,14 @@ async function exercise() {
   check(path.getAttribute('d')===curveBefore,'Arrow key edited the drawing under the open guide');
   guide.querySelector('button').click();
   const coordinates = d => d.match(/[-\d.]+/g).map(Number);
-  nudge('ArrowRight',10,0);
+  nudge('ArrowRight',5,0);
   const initial=coordinates(curveBefore), shifted=coordinates(path.getAttribute('d')), distance=shifted[0]-initial[0];
   [2,4,6,8].forEach(i=>check(Math.abs(shifted[i]-initial[i]-distance)<.00001,'One of the selected endpoints or handles failed to move with the group'));
   check(shifted[10]===initial[10],'An unselected handle moved');
   $('ed-undo').click();
   check(path.getAttribute('d')===curveBefore,'Undo did not restore both anchors');
   $('ed-in').click(); $('ed-in').click();
-  nudge('ArrowUp',0,-10);
+  nudge('ArrowUp',0,-5);
   nudge('ArrowLeft',-1,0,true);
   $('ed-undo').click(); $('ed-undo').click();
   check(path.getAttribute('d')===curveBefore,'Undo did not restore zoomed nudges');
@@ -146,7 +146,7 @@ async function exercise() {
   clear();
   const openBefore = open.getAttribute('d');
   click(svg,10,20,true); click(svg,85,20,true);
-  nudge('ArrowDown',0,10);
+  nudge('ArrowDown',0,5);
   check(path.getAttribute('d')!==curveBefore && open.getAttribute('d')!==openBefore,'Points on separate shapes did not move together');
   $('ed-undo').click();
   check(path.getAttribute('d')===curveBefore && open.getAttribute('d')===openBefore,'One undo must restore both shapes');

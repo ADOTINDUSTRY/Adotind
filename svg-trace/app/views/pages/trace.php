@@ -392,7 +392,7 @@ $slider = static function (string $name, array $s): void { ?>
       <section data-guide-section>
         <h3>Edit curves &amp; shapes</h3>
         <dl>
-          <div><dt>Arrow keys / Shift + arrow</dt><dd>Move all selected points and their handles 10 screen pixels. Hold Shift for a 1-pixel move. The screen distance stays fixed at any zoom.</dd></div>
+          <div><dt>Arrow keys / Shift + arrow</dt><dd>Move all selected points and their handles 5 screen pixels. Hold Shift for a 1-pixel move. The screen distance stays fixed at any zoom.</dd></div>
           <div><dt>Drag a point or handle</dt><dd>Hover over an anchor and left-drag to move it, including in Box select. Drag a round handle to reshape its curve. Hold Alt to adjust a handle independently.</dd></div>
           <div><dt>I / Double-click a line</dt><dd>Insert a point on a selected segment or at the position where you double-click.</dd></div>
           <div><dt>S / Straighten segment</dt><dd>Select two endpoints to replace the span with one straight line. Points in between are removed. On a closed contour, the shorter route is used for non-adjacent points. With one point, S smooths the join.</dd></div>

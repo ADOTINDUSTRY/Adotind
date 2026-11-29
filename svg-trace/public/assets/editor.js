@@ -1281,7 +1281,7 @@
     const matrix = svg.getScreenCTM();
     if (!matrix) return;
     e.preventDefault();
-    const [dx,dy] = mul(arrows[e.key],e.shiftKey ? 1 : 10);
+    const [dx,dy] = mul(arrows[e.key],e.shiftKey ? 1 : 5);
     // A vector has w=0 so the inverse transform converts distance only.
     const step = new DOMPoint(dx,dy,0,0).matrixTransform(matrix.inverse());
     if (!Number.isFinite(step.x) || !Number.isFinite(step.y)) return;
