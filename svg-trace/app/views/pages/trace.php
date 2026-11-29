@@ -318,7 +318,7 @@ $slider = static function (string $name, array $s): void { ?>
     </div>
     <div class="ed-foot">
       <span id="ed-info"></span>
-      <span class="muted">Double-click a line to add a point. Drag a square to move it or a round handle to reshape the curve.</span>
+      <span class="muted">Left-drag to select points. Middle-drag to pan. Double-click a line to add a point.</span>
       <details class="ed-keys" id="ed-keys">
         <summary>Keyboard shortcuts <kbd>?</kbd></summary>
         <dl>
@@ -326,7 +326,9 @@ $slider = static function (string $name, array $s): void { ?>
           <dt>S</dt><dd>Make one straight line between two points, or smooth one point</dd>
           <dt>C / L</dt><dd>Convert to curve / straighten</dd>
           <dt>I</dt><dd>Insert a point where you selected a segment</dd>
-          <dt>B</dt><dd>Box select points. Shift-drag to add another area</dd>
+          <dt>Left-drag</dt><dd>Freehand select, or box select when Box select is on. Hold Shift to add points</dd>
+          <dt>Middle-drag</dt><dd>Pan the artwork</dd>
+          <dt>B</dt><dd>Toggle Box select</dd>
           <dt>Delete / Backspace</dt><dd>Remove the selected points</dd>
           <dt>Shift + Delete</dt><dd>Remove the whole shape</dd>
           <dt>[ / ]</dt><dd>Previous / next point, including inner contours</dd>

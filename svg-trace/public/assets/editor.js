@@ -907,33 +907,76 @@
     draw();
   }
   $('ed-box-select').addEventListener('click', toggleBoxMode);
-  function finishBox(end, event) {
-    const start = act.q;
-    const moved = Math.hypot(event.clientX-act.x,event.clientY-act.y) >= 3;
-    const left = Math.min(start[0],end[0]), right = Math.max(start[0],end[0]);
-    const top = Math.min(start[1],end[1]), bottom = Math.max(start[1],end[1]);
-    const hits = [];
-    let nearestPoint = null, nearestDistance = 8 * pxUnit();
-    paths.forEach((path,pi) => {
-      if (!path.editable || path.removed) return;
-      path.subs.forEach((sp,si) => sp.nodes.forEach(([x,y],ni) => {
-        if (moved) {
-          if (left <= x && x <= right && top <= y && y <= bottom) hits.push({pi,si,ni});
-        } else {
-          const distance = Math.hypot(x-end[0],y-end[1]);
-          if (distance <= nearestDistance) { nearestDistance = distance; nearestPoint = {pi,si,ni}; }
-        }
-      }));
+  function eachAnchor(visit) {
+    paths.forEach((path,pi)=>{
+      if (path.editable && !path.removed) {
+        path.subs.forEach((contour,si)=>contour.nodes.forEach((pos,ni)=>visit(pos,pi,si,ni)));
+      }
     });
-    if (nearestPoint) hits.push(nearestPoint);
+  }
+  function nearestAnchor(q) {
+    let closest = null, distance = 8*pxUnit();
+    eachAnchor((p,pi,si,ni)=>{
+      const gap = len(sub(p,q));
+      if (gap<=distance) { closest = {pi,si,ni}; distance = gap; }
+    });
+    return closest;
+  }
+  function updateSelectionOutline(event) {
+    const q = toSvg(event);
+    if (act.type==='box') {
+      const [x,y] = q, [startX,startY] = act.q;
+      act.marquee.setAttribute('x',Math.min(x,startX));
+      act.marquee.setAttribute('y',Math.min(y,startY));
+      act.marquee.setAttribute('width',Math.abs(x-startX));
+      act.marquee.setAttribute('height',Math.abs(y-startY));
+      return;
+    }
+    if (!act.moved && Math.hypot(event.clientX-act.x,event.clientY-act.y)<3) return;
+    act.moved = true;
+    if (!act.marquee) {
+      act.marquee = mk('path',{class:'ed-marquee','fill-rule':'evenodd'});
+      svg.append(act.marquee);
+      svg.classList.add('lasso-selecting');
+    }
+    const last = act.points.at(-1);
+    if (len(sub(q,last))>=2*pxUnit() || event.type==='pointerup') act.points.push(q);
+    act.marquee.setAttribute('d','M'+act.points.map(p=>p.join(' ')).join('L')+'Z');
+  }
+  function selectRegion(event) {
+    updateSelectionOutline(event);
+    const hits = [];
+    if (act.type==='box' && Math.hypot(event.clientX-act.x,event.clientY-act.y)<3) {
+      const point = nearestAnchor(toSvg(event));
+      if (point) hits.push(point);
+    } else if (act.marquee) {
+      const region = act.marquee, {x,y,width,height} = region.getBBox();
+      eachAnchor(([px,py],pi,si,ni)=>{
+        if (px>=x && py>=y && px<=x+width && py<=y+height && region.isPointInFill(new DOMPoint(px,py))) {
+          hits.push({pi,si,ni});
+        }
+      });
+    }
     if (act.additive) {
+      if (node && sel>=0) boxPoints.push({pi:sel,...node});
       const key = p => p.pi + ':' + p.si + ':' + p.ni;
       const seen = new Set(boxPoints.map(key));
       boxPoints = boxPoints.concat(hits.filter(p => !seen.has(key(p))));
     } else {
       boxPoints = hits;
     }
+    if (hits.length || !act.additive) pointReview?.invalidate();
+    sel = -1; node = seg = null;
     boxNotice = '';
+  }
+  function clickArtwork() {
+    clearBoxSelection();
+    const pi = act.target.dataset?.pi;
+    const P = cur();
+    const hit = P ? nearest(P,act.q) : null;
+    if (P && hit && hit.d<6*pxUnit()) { seg = {si:hit.si,k:hit.k,t:hit.t}; node = null; }
+    else if (pi!==undefined && paths[+pi].editable) { sel = +pi; node = seg = null; }
+    else if (pi===undefined && !act.target.classList?.contains('ed-hl')) { sel = -1; node = seg = null; }
   }
   svg.addEventListener('pointerdown', (e) => {
     if (act || (e.button !== 0 && e.button !== 1)) return;
@@ -941,14 +984,7 @@
     if (e.button===0 && (e.ctrlKey || e.metaKey)) {
       e.preventDefault();
       svg.focus({preventScroll:true});
-      let closest = null, distance = 8*pxUnit();
-      paths.forEach((path,pi) => {
-        if (!path.editable || path.removed) return;
-        path.subs.forEach((contour,si) => contour.nodes.forEach((p,ni) => {
-          const gap = len(sub(p,q));
-          if (gap<=distance) { closest = {pi,si,ni}; distance = gap; }
-        }));
-      });
+      const closest = nearestAnchor(q);
       if (!closest) return;
       if (!multiSelected() && node && sel>=0) boxPoints.push({pi:sel,...node});
       const index = boxPoints.findIndex(p=>p.pi===closest.pi && p.si===closest.si && p.ni===closest.ni);
@@ -959,9 +995,13 @@
       draw();
       return;
     }
-    if (!boxMode && boxPoints.length) clearBoxSelection();
     try { svg.setPointerCapture(e.pointerId); } catch (_) { /* pointer already gone */ }
-    if (boxMode && e.button === 0) {
+    if (e.button===1) {
+      e.preventDefault();
+      act = {type:'pan',id:e.pointerId,x:e.clientX,y:e.clientY,moved:false};
+      return;
+    }
+    if (boxMode) {
       svg.focus({preventScroll:true});
       const marquee = mk('rect',{x:q[0],y:q[1],width:0,height:0,class:'ed-marquee'});
       svg.append(marquee);
@@ -971,7 +1011,7 @@
     const P = cur();
     if (P && e.button === 0 && t.dataset.ni !== undefined) {
       node = { si: +t.dataset.si, ni: +t.dataset.ni }; seg = null;
-      act = { type: 'node', q, saved: false };
+      act = { type: 'node', id:e.pointerId, q, saved: false };
       draw();
       return;
     }
@@ -987,20 +1027,16 @@
         const cos = (mine[0] * theirs[0] + mine[1] * theirs[1]) / ((len(mine) * len(theirs)) || 1);
         if (cos < -Math.cos(8 * Math.PI / 180)) pair = other; // smooth point: keep both handles in line
       }
-      act = { type: 'handle', si, k, h, ni, pair, saved: false };
+      act = { type: 'handle', id:e.pointerId, si, k, h, ni, pair, saved: false };
       return;
     }
-    act = { type: 'pan', x: e.clientX, y: e.clientY, moved: false, target: t, q };
+    svg.focus({preventScroll:true});
+    act = {type:'lasso',id:e.pointerId,x:e.clientX,y:e.clientY,additive:e.shiftKey,target:t,q,points:[q],moved:false};
   });
   svg.addEventListener('pointermove', (e) => {
-    if (!act) return;
-    if (act.type === 'box') {
-      if (e.pointerId !== act.id) return;
-      const [x,y] = toSvg(e), [startX,startY] = act.q;
-      act.marquee.setAttribute('x',Math.min(x,startX));
-      act.marquee.setAttribute('y',Math.min(y,startY));
-      act.marquee.setAttribute('width',Math.abs(x-startX));
-      act.marquee.setAttribute('height',Math.abs(y-startY));
+    if (!act || e.pointerId!==act.id) return;
+    if (act.type==='box' || act.type==='lasso') {
+      updateSelectionOutline(e);
       return;
     }
     const P = cur();
@@ -1032,31 +1068,24 @@
     refresh(sel); draw();
   });
   const up = (e) => {
-    if (!act) return;
-    if (act.type === 'box') {
-      if (e.pointerId !== act.id) return;
-      act.marquee.remove();
-      if (e.type === 'pointerup') finishBox(toSvg(e),e);
-      act = null;
-      draw();
-      return;
-    }
-    svg.classList.remove('grab');
-    if (act.type === 'pan' && !act.moved && !boxMode) {
-      const pi = act.target.dataset ? act.target.dataset.pi : undefined;
-      const P = cur();
-      const hit = P ? nearest(P, act.q) : null;
-      if (P && hit && hit.d < 6 * pxUnit()) { seg = { si: hit.si, k: hit.k, t: hit.t }; node = null; }
-      else if (pi !== undefined && paths[+pi].editable) { sel = +pi; node = null; seg = null; }
-      else if (pi === undefined && !(act.target.classList && act.target.classList.contains('ed-hl'))) { sel = -1; node = null; seg = null; }
+    if (!act || e.pointerId!==act.id) return;
+    if (act.type==='box' || act.type==='lasso') {
+      if (e.type==='pointerup') {
+        const moved = act.moved || Math.hypot(e.clientX-act.x,e.clientY-act.y)>=3;
+        if (act.type==='box' || moved) selectRegion(e);
+        else clickArtwork();
+      }
+      act.marquee?.remove();
       draw();
     }
+    svg.classList.remove('grab','lasso-selecting');
     act = null;
     try { if (e && svg.hasPointerCapture(e.pointerId)) svg.releasePointerCapture(e.pointerId); } catch (_) { /* ignore */ }
   };
   svg.addEventListener('pointerup', up);
   svg.addEventListener('pointercancel', up);
-  svg.addEventListener('lostpointercapture', e => { if (act?.type === 'box') up(e); });
+  svg.addEventListener('lostpointercapture', up);
+  svg.addEventListener('auxclick', e => { if (e.button===1) e.preventDefault(); });
   const insertPoint = (hit) => {
     const P = cur();
     if (!P || !hit) return;

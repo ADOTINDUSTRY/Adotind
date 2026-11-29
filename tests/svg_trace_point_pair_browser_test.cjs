@@ -44,6 +44,32 @@ async function exercise() {
     }
   };
   const clear = () => svg.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
+  function drag(points,{button=0,shiftKey=false}={}) {
+    const matrix=svg.getScreenCTM();
+    points.forEach(([x,y],i)=>{
+      const p=new DOMPoint(x,y).matrixTransform(matrix);
+      const last=i===points.length-1;
+      svg.dispatchEvent(new PointerEvent(i===0?'pointerdown': last?'pointerup':'pointermove',{
+        bubbles:true,cancelable:true,pointerId:1,button,buttons:last?0:button===1?4:1,
+        clientX:p.x,clientY:p.y,shiftKey,
+      }));
+    });
+  }
+  const fitView=svg.getAttribute('viewBox');
+  drag([[2,12],[76,12],[76,35],[28,35],[28,81],[2,81],[2,12]]);
+  check(svg.querySelectorAll('.ed-box-selected').length===3 && svg.getAttribute('viewBox')===fitView,
+    'Freehand drag must select only the points inside the loop and keep the view fixed');
+  drag([[44,67],[63,67],[65,87],[44,88],[44,67]],{shiftKey:true});
+  check(svg.querySelectorAll('.ed-box-selected').length===4,'Shift-lasso should add the enclosed point');
+  clear();
+  $('ed-box-select').click();
+  drag([[2,12],[76,80],[76,81]]);
+  check(svg.querySelectorAll('.ed-box-selected').length===4 && svg.getAttribute('viewBox')===fitView,
+    'Box select must use the rectangle and keep the view fixed');
+  drag([[20,40],[45,50],[47,51]],{button:1});
+  check(svg.getAttribute('viewBox')!==fitView && svg.querySelectorAll('.ed-box-selected').length===4,
+    'Middle-drag must pan even in box mode and keep the selection');
+  $('ed-box-select').click(); $('ed-fit').click();
   function markerPositions() {
     return [...svg.querySelectorAll('.ed-box-selected')].map(marker=>{
       const x=Number(marker.getAttribute('x'))+Number(marker.getAttribute('width'))/2;
@@ -122,5 +148,5 @@ const svg='<svg xmlns="http://www.w3.org/2000/svg" width="180" height="100" view
   '<path d="M110 20H150V70H110Z M120 30H140V60H120Z M155 20L170 30L155 40" fill="#122047" fill-rule="evenodd"/>'+
   '<path d="M155 60L165 60L180 60L180 96L145 96L145 60Z" fill="#122047"/></svg>';
 runTraceBrowser(exercise,async()=>({svg,width:180,height:100,duration_ms:20}))
-  .then(()=>console.log('Lines only, closed fills, point groups, fixed screen nudges, straightening, undo and colour export passed.'))
+  .then(()=>console.log('Freehand and box selection, middle-drag pan, point nudges, line display, straightening, undo and colour export passed.'))
   .catch(error=>{console.error(error);process.exitCode=1;});
