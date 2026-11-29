@@ -67,6 +67,32 @@ async function exercise() {
       }));
     });
   }
+  const showPoints = $('ed-show-points');
+  check(!svg.querySelector('.ed-node,.ed-box-anchors'),'Unselected points should be hidden by default');
+  showPoints.click();
+  check(showPoints.getAttribute('aria-pressed')==='true' && svg.querySelector('.ed-box-anchors'),
+    'Always show points must reveal unselected letters');
+  click(svg,6,96);
+  check(svg.querySelector('.ed-box-anchors'),'Clicking empty space must keep the points visible when pinned');
+  showPoints.click();
+  check(!svg.querySelector('.ed-node,.ed-box-anchors'),'Turning off the toggle must hide unselected points again');
+  function clickNear(x,y,dx,dy) {
+    const matrix = svg.getScreenCTM(), p = new DOMPoint(x,y).matrixTransform(matrix);
+    const q = new DOMPoint(p.x+dx,p.y+dy).matrixTransform(matrix.inverse());
+    click(svg,q.x,q.y);
+  }
+  $('ed-lines-only').click();
+  for (const zoom of ['ed-fit','ed-in']) {
+    $(zoom).click();
+    clear();
+    clickNear(92.5,20,0,-8);
+    check(svg.querySelectorAll('.ed-node').length===3,'Clicking beside an open stroke must select its letter');
+    clickNear(92.5,20,0,-8);
+    check(svg.querySelector('.ed-seg'),'Clicking beside the selected stroke must select its segment');
+    clickNear(85,20,0,-10);
+    check(svg.querySelector('.ed-node.on[data-ni="0"]'),'Clicking beside a point must select it at either zoom');
+  }
+  $('ed-lines-only').click(); $('ed-fit').click(); clear();
   const fitView=svg.getAttribute('viewBox');
   drag([[2,12],[76,12],[76,35],[28,35],[28,81],[2,81],[2,12]]);
   check(svg.querySelectorAll('.ed-box-selected').length===3 && svg.getAttribute('viewBox')===fitView,

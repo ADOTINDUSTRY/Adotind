@@ -196,7 +196,7 @@
   // ---------- state ----------
   let srcText = '', origUrl = '', doc = null, vb = [0, 0, 1, 1], view = [0, 0, 1, 1];
   let previewInk = null, exportColour = null;
-  let linesOnly = false, watchingReview = false;
+  let linesOnly = false, alwaysShowPoints = false, watchingReview = false;
   let paths = [];          // { el, view, subs, editable, removed, dirty }
   let sel = -1;            // selected path index
   let node = null;         // { si, ni }
@@ -268,6 +268,7 @@
   let pointReview;
 
   const pxUnit = () => { const m = svg.getScreenCTM(); return m && m.a ? 1 / m.a : 1; };
+  const ANCHOR_HIT_PX = 12, EDGE_HIT_PX = 10;
   const toSvg = (e) => {
     const m = svg.getScreenCTM();
     if (!m) return [0, 0];
@@ -323,14 +324,18 @@
   }
 
   // ---------- drawing ----------
-  function drawBoxPoints(unit) {
+  function drawAllAnchors(unit, except = -1) {
     const r = 2.8 * unit, anchorPaths = [];
-    paths.forEach(path => {
-      if (!path.editable || path.removed) return;
+    paths.forEach((path,pi) => {
+      if (pi===except || !path.editable || path.removed) return;
       path.subs.forEach(sp => sp.nodes.forEach(([x,y]) =>
         anchorPaths.push('M' + (x-r) + ' ' + (y-r) + 'h' + (2*r) + 'v' + (2*r) + 'h' + (-2*r) + 'z')));
     });
     gOver.append(mk('path',{d:anchorPaths.join(''),class:'ed-box-anchors'}));
+  }
+  function drawBoxPoints(unit) {
+    drawAllAnchors(unit);
+    const r = 2.8 * unit;
     for (const {pi,si,ni} of boxPoints) {
       const [x,y] = paths[pi].subs[si].nodes[ni];
       gOver.append(mk('rect',{x:x-1.4*r,y:y-1.4*r,width:2.8*r,height:2.8*r,class:'ed-box-selected'}));
@@ -344,6 +349,7 @@
     const multiple = multiSelected(), pair = selectedPair();
     const active = !multiple && P?.editable && !P.removed;
     $('ed-box-select').setAttribute('aria-pressed', String(boxMode));
+    $('ed-show-points').setAttribute('aria-pressed', String(alwaysShowPoints));
     svg.classList.toggle('box-selecting',boxMode);
     $('ed-undo').disabled = !undo.length; $('ed-redo').disabled = !redo.length;
     $('ed-add').disabled = !active || !seg;
@@ -364,6 +370,7 @@
         : 'Drag a box or click points to select them.');
       return;
     }
+    if (alwaysShowPoints) drawAllAnchors(pxUnit(),sel);
     if (!P || P.removed) {
       info.textContent = `${total.toLocaleString()} points. Click points to select them, or drag a freehand loop around them.`;
       return;
@@ -494,7 +501,7 @@
       if (path.dirty || path.removed) edits.push({ pi, subs:path.subs, removed:path.removed });
     });
     return {version:1, base:sourceStamp(), edits, undo, redo, view, sel, node, seg,
-      showOriginal:showOrig.checked, linesOnly, box:captureBoxSelection(),
+      showOriginal:showOrig.checked, linesOnly, alwaysShowPoints, box:captureBoxSelection(),
       review:pointReview?.captureDraft()};
   }
   function scheduleEditorDraft() {
@@ -527,6 +534,7 @@
     showOrig.checked = saved.showOriginal !== false;
     showOriginal();
     setLinesOnly(!!saved.linesOnly);
+    alwaysShowPoints = !!saved.alwaysShowPoints;
     pointReview?.restoreDraft(saved.review);
     if (Array.isArray(saved.view) && saved.view.length === 4 && saved.view.every(Number.isFinite) && saved.view[2] > 0 && saved.view[3] > 0) {
       view = saved.view.slice();
@@ -637,6 +645,10 @@
   });
   showOrig.addEventListener('change', showOriginal);
   $('ed-lines-only')?.addEventListener('click', () => setLinesOnly(!linesOnly));
+  $('ed-show-points').addEventListener('click', () => {
+    alwaysShowPoints = !alwaysShowPoints;
+    draw();
+  });
   $('ed-fit').addEventListener('click', fit);
   $('ed-fit-shape').addEventListener('click', () => {
     if (!cur()) return;
@@ -909,19 +921,41 @@
     });
   }
 
-  const nearest = (P, q) => {
+  const nearest = (P, q, radius) => {
     let best = null;
+    function consider(r,si,k,t) {
+      if (r.d <= radius && (!best || r.d < best.d)) best = {si,k,d:r.d,t};
+    }
     P.subs.forEach((sp, si) => sp.segs.forEach((g, k) => {
       const [a, b] = segEnds(sp, k);
+      if (g.t==='L') {
+        const r = distSeg(q,a,b);
+        consider(r,si,k,r.u);
+        return;
+      }
+      if (g.t==='C') {
+        const hull = [a,b,g.c1,g.c2];
+        if ([0,1].some(i=>hull.every(p=>p[i]<q[i]-radius) || hull.every(p=>p[i]>q[i]+radius))) return;
+      }
       let prev = a;
       for (let j = 1; j <= 32; j++) {
         const pt = pointAt(a, g, b, j / 32), r = distSeg(q, prev, pt);
-        if (!best || r.d < best.d) best = { si, k, d: r.d, t: (j - 1 + r.u) / 32 };
+        consider(r,si,k,(j-1+r.u)/32);
         prev = pt;
       }
     }));
     return best;
   };
+  function nearestEdge(q) {
+    const radius = EDGE_HIT_PX*pxUnit();
+    let closest = null;
+    paths.forEach((path,pi)=>{
+      if (!path.editable || path.removed) return;
+      const hit = nearest(path,q,closest?.d ?? radius);
+      if (hit) closest = {...hit,pi};
+    });
+    return closest;
+  }
 
   // ---------- pointer ----------
   let act = null;
@@ -943,8 +977,8 @@
       }
     });
   }
-  function nearestAnchor(q) {
-    let closest = null, distance = (8*pxUnit())**2;
+  function nearestAnchor(q, radius = ANCHOR_HIT_PX) {
+    let closest = null, distance = (radius*pxUnit())**2;
     eachAnchor((p,pi,si,ni)=>{
       const gap = (p[0]-q[0])**2 + (p[1]-q[1])**2;
       if (gap<=distance) { closest = {pi,si,ni}; distance = gap; }
@@ -1023,18 +1057,18 @@
     boxNotice = '';
   }
   function clickArtwork() {
-    const pi = act.target.dataset?.pi;
+    const hit = nearestEdge(act.q);
+    const pi = hit?.pi ?? act.target.dataset?.pi;
     if (pi===undefined) {
       clearBoxSelection();
       sel = -1; node = seg = null;
       return;
     }
     if (boxPoints.length) return;
+    if (!paths[pi]?.editable) return;
     clearBoxSelection();
-    const P = cur();
-    const hit = P ? nearest(P,act.q) : null;
-    if (P && hit && hit.d<6*pxUnit()) { seg = {si:hit.si,k:hit.k,t:hit.t}; node = null; }
-    else if (paths[+pi].editable) { sel = +pi; node = seg = null; }
+    if (sel===+pi && hit) { seg = {si:hit.si,k:hit.k,t:hit.t}; node = null; }
+    else { sel = +pi; node = seg = null; }
   }
   svg.addEventListener('pointerdown', (e) => {
     if (act || (e.button !== 0 && e.button !== 1)) return;
@@ -1073,7 +1107,8 @@
       return;
     }
     svg.focus({preventScroll:true});
-    const point = P && t.dataset.ni!==undefined ? {pi:sel,si:+t.dataset.si,ni:+t.dataset.ni} : nearestAnchor(q);
+    const point = P && t.dataset.ni!==undefined ? {pi:sel,si:+t.dataset.si,ni:+t.dataset.ni} :
+      nearestAnchor(q,boxMode || e.shiftKey ? 8 : ANCHOR_HIT_PX);
     if (point) {
       act = {type:'node',id:e.pointerId,point,q,x:e.clientX,y:e.clientY,saved:false};
       return;
@@ -1138,8 +1173,12 @@
       if (e.type==='pointerup') {
         const moved = act.moved || Math.hypot(e.clientX-act.x,e.clientY-act.y)>=3;
         if (moved) selectRegion(e);
-        else if (act.type==='lasso') clickArtwork();
-        else if (act.target.dataset?.pi===undefined) setAnchorSelection([]);
+        else {
+          const point = nearestAnchor(act.q);
+          if (point) toggleAnchor(point);
+          else if (act.type==='lasso') clickArtwork();
+          else if (act.target.dataset?.pi===undefined) setAnchorSelection([]);
+        }
       }
       act.marquee?.remove();
       draw();
@@ -1169,8 +1208,8 @@
   $('ed-add').addEventListener('click', () => insertPoint(seg));
   svg.addEventListener('dblclick', (e) => {
     if (boxMode) return;
-    const hit = cur() && nearest(cur(), toSvg(e));
-    if (hit && hit.d <= 8 * pxUnit()) insertPoint(hit);
+    const hit = cur() && nearest(cur(), toSvg(e),EDGE_HIT_PX*pxUnit());
+    if (hit) insertPoint(hit);
   });
   svg.addEventListener('wheel', (e) => {
     e.preventDefault();
