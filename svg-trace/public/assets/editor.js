@@ -195,6 +195,7 @@
 
   // ---------- state ----------
   let srcText = '', origUrl = '', doc = null, vb = [0, 0, 1, 1], view = [0, 0, 1, 1];
+  let savedPointMarks = null;
   let previewInk = null, exportColour = null;
   let linesOnly = false, alwaysShowPoints = false, watchingReview = false;
   let paths = [];          // { el, view, subs, editable, removed, dirty }
@@ -324,21 +325,46 @@
   }
 
   // ---------- drawing ----------
+  function capturePointMarks(finalDrawing = false) {
+    const drawing = finalDrawing ? paths.filter(path=>!path.removed) : paths;
+    return drawing.map(path=>path.subs.map(sp=>sp.reviewed?.flatMap((marked,i)=>marked ? [i] : []) || null));
+  }
+  function restorePointMarks(marks) {
+    if (!Array.isArray(marks)) return;
+    paths.forEach((path,pi)=>path.subs.forEach((sp,si)=>{
+      const indices = marks[pi]?.[si];
+      delete sp.reviewed;
+      if (!Array.isArray(indices) || !indices.length) return;
+      sp.reviewed = Array(sp.nodes.length).fill(false);
+      for (const index of indices) {
+        if (Number.isInteger(index) && index>=0 && index<sp.nodes.length) sp.reviewed[index] = true;
+      }
+    }));
+  }
+  function markPoint({pi,si,ni}) {
+    const sp = paths[pi].subs[si];
+    sp.reviewed ??= Array(sp.nodes.length).fill(false);
+    sp.reviewed[ni] = true;
+  }
   function drawAllAnchors(unit, except = -1) {
-    const r = 2.8 * unit, anchorPaths = [];
+    const r = 2.8 * unit, anchorPaths = [], reviewedPaths = [];
+    const square = 'h' + (2*r) + 'v' + (2*r) + 'h' + (-2*r) + 'z';
     paths.forEach((path,pi) => {
       if (pi===except || !path.editable || path.removed) return;
-      path.subs.forEach(sp => sp.nodes.forEach(([x,y]) =>
-        anchorPaths.push('M' + (x-r) + ' ' + (y-r) + 'h' + (2*r) + 'v' + (2*r) + 'h' + (-2*r) + 'z')));
+      path.subs.forEach(sp => sp.nodes.forEach(([x,y],i) => {
+        (sp.reviewed?.[i] ? reviewedPaths : anchorPaths).push('M' + (x-r) + ' ' + (y-r) + square);
+      }));
     });
     gOver.append(mk('path',{d:anchorPaths.join(''),class:'ed-box-anchors'}));
+    if (reviewedPaths.length) gOver.append(mk('path',{d:reviewedPaths.join(''),class:'ed-box-anchors ed-reviewed'}));
   }
   function drawBoxPoints(unit) {
     drawAllAnchors(unit);
     const r = 2.8 * unit;
     for (const {pi,si,ni} of boxPoints) {
-      const [x,y] = paths[pi].subs[si].nodes[ni];
-      gOver.append(mk('rect',{x:x-1.4*r,y:y-1.4*r,width:2.8*r,height:2.8*r,class:'ed-box-selected'}));
+      const sp = paths[pi].subs[si], [x,y] = sp.nodes[ni];
+      gOver.append(mk('rect',{x:x-1.4*r,y:y-1.4*r,width:2.8*r,height:2.8*r,
+        class:'ed-box-selected' + (sp.reviewed?.[ni] ? ' ed-reviewed' : '')}));
     }
   }
   const draw = () => {
@@ -404,7 +430,7 @@
       const on = node && node.si === si && node.ni === ni;
       gOver.append(mk('rect', {
         x: p[0] - r, y: p[1] - r, width: 2 * r, height: 2 * r,
-        class: 'ed-node' + (on ? ' on' : ''), 'data-si': si, 'data-ni': ni,
+        class: 'ed-node' + (on ? ' on' : '') + (sp.reviewed?.[ni] ? ' ed-reviewed' : ''), 'data-si': si, 'data-ni': ni,
       }));
     }));
     const what = node ? 'point selected' : seg ? 'segment ' + ({ L: 'straight', C: 'curve', A: 'arc' })[P.subs[seg.si].segs[seg.k].t] : 'shape selected';
@@ -450,6 +476,7 @@
       gPaths.append(fillView,view);
       return path;
     });
+    restorePointMarks(savedPointMarks);
     sel = -1; node = seg = null; undo = []; redo = []; changed = false;
     clearBoxSelection();
     showOriginal();
@@ -500,7 +527,7 @@
     paths.forEach((path, pi) => {
       if (path.dirty || path.removed) edits.push({ pi, subs:path.subs, removed:path.removed });
     });
-    return {version:1, base:sourceStamp(), edits, undo, redo, view, sel, node, seg,
+    return {version:1, base:sourceStamp(), edits, undo, redo, view, sel, node, seg, pointMarks:capturePointMarks(),
       showOriginal:showOrig.checked, linesOnly, alwaysShowPoints, box:captureBoxSelection(),
       review:pointReview?.captureDraft()};
   }
@@ -522,6 +549,7 @@
       path.subs = edit.subs; path.removed = !!edit.removed;
       refresh(edit.pi);
     }
+    restorePointMarks(saved.pointMarks);
     changed = saved.edits.length > 0;
     const history = entries => Array.isArray(entries) ? entries.filter(entry =>
       Array.isArray(entry?.items) && entry.items.every(item => paths[item.pi]?.editable && Array.isArray(item.subs))).slice(-300) : [];
@@ -610,13 +638,16 @@
   }
   ws.addEventListener('st:result', (e) => {
     srcText = e.detail.text; origUrl = e.detail.original || ''; openBtn.hidden = false;
+    savedPointMarks = e.detail.pointMarks || null;
     if (reviewEntry) reviewEntry.hidden = false;
   });
   ws.addEventListener('st:vector-paint', ({detail}) => {
     previewInk = detail.colour;
     exportColour = detail.applyColour;
   });
-  ws.addEventListener('st:reset', () => { srcText = ''; openBtn.hidden = true; if (reviewEntry) reviewEntry.hidden = true; close(); });
+  ws.addEventListener('st:reset', () => {
+    srcText = ''; savedPointMarks = null; openBtn.hidden = true; if (reviewEntry) reviewEntry.hidden = true; close();
+  });
   openBtn.addEventListener('click', open);
   reviewEntry?.addEventListener('click', () => {
     open();
@@ -627,10 +658,11 @@
     close();
   });
   $('ed-apply').addEventListener('click', () => {
+    savedPointMarks = capturePointMarks(true);
     if (changed) {
       srcText = result();
-      ws.dispatchEvent(new CustomEvent('st:edited', { detail: { text: srcText } }));
-    }
+      ws.dispatchEvent(new CustomEvent('st:edited', { detail: { text: srcText, pointMarks:savedPointMarks } }));
+    } else ws.dispatchEvent(new CustomEvent('st:point-marks',{detail:savedPointMarks}));
     close();
   });
   $('ed-download').addEventListener('click', () => {
@@ -694,6 +726,7 @@
       contour.segs[start] = {t:'L'};
       contour.segs = contour.segs.filter((_,i)=>!removed.has(i));
       contour.nodes = kept.map(i=>contour.nodes[i]);
+      if (contour.reviewed) contour.reviewed = kept.map(i=>contour.reviewed[i]);
       boxPoints = [first,second].map(i=>({pi,si,ni:kept.indexOf(i)}));
       if (axis) {
         const index = boxPoints[1].ni, component = axis==='v' ? 0 : 1;
@@ -723,6 +756,7 @@
       const sp = P.subs[si], [a, b] = segEnds(sp, k), r = toCubics(a, sp.segs[k], b);
       sp.segs.splice(k, 1, ...r.segs);
       sp.nodes.splice(k + 1, 0, ...r.mids);
+      sp.reviewed?.splice(k + 1, 0, ...r.mids.map(()=>false));
       if (node && node.si === si && node.ni > k) node.ni += r.mids.length;
     });
   };
@@ -773,6 +807,7 @@
       });
     }
     sp.nodes = kept.map(i => sp.nodes[i]);
+    if (sp.reviewed) sp.reviewed = kept.map(i => sp.reviewed[i]);
     sp.segs = newSegments;
   }
   function deleteBoxPoints() {
@@ -840,6 +875,7 @@
         sp.segs.splice(outK, 1);
         sp.nodes.splice(i, 1);
       }
+      sp.reviewed?.splice(i,1);
       node = null; seg = null;
     }
     refresh(pi);
@@ -1005,6 +1041,7 @@
     }
   }
   function toggleAnchor(point) {
+    markPoint(point);
     const points = node && sel>=0 ? [{pi:sel,...node}] : boxPoints.slice();
     const index = points.findIndex(p=>p.pi===point.pi && p.si===point.si && p.ni===point.ni);
     if (index<0) points.push(point);
@@ -1149,6 +1186,7 @@
       const {pi,si,ni} = act.point;
       if (!act.saved) {
         if (Math.hypot(e.clientX-act.x,e.clientY-act.y)<2) return;
+        markPoint(act.point);
         remember(pi); act.saved = true;
         if (!boxPoints.some(p=>p.pi===pi && p.si===si && p.ni===ni)) setAnchorSelection([act.point]);
       }
@@ -1202,6 +1240,7 @@
     const sp = P.subs[hit.si], [a, b] = segEnds(sp, hit.k), [s1, mid, s2] = split(a, sp.segs[hit.k], b, Math.min(0.98, Math.max(0.02, hit.t)));
     sp.segs.splice(hit.k, 1, s1, s2);
     sp.nodes.splice(hit.k + 1, 0, mid);
+    sp.reviewed?.splice(hit.k + 1, 0, false);
     node = { si: hit.si, ni: hit.k + 1 }; seg = null;
     refresh(sel); draw();
   };

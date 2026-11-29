@@ -521,6 +521,11 @@
   ws.addEventListener('st:ai-draft', () => save({ai:window.svgTraceAI?.snapshot?.() ?? null}));
 
   // ---- edited in the point editor ----
+  ws.addEventListener('st:point-marks', (e) => {
+    if (!vectorData) return;
+    vectorData = {...vectorData, pointMarks:e.detail};
+    save({vector:vectorData,editor:null});
+  });
   ws.addEventListener('st:edited', (e) => {
     lastTraceRevision = revision;
     release(svgUrl);
@@ -530,7 +535,7 @@
     dl.href = editUrl;
     dl.setAttribute('download', 'traced-edited.svg');
     if (draft) {
-      vectorData = {...vectorData, id:crypto.randomUUID(), name:'traced-edited.svg', text:e.detail.text};
+      vectorData = {...vectorData, id:crypto.randomUUID(), name:'traced-edited.svg', text:e.detail.text, pointMarks:e.detail.pointMarks};
       save({vector:vectorData,editor:null});
     }
     paintVector();
@@ -756,7 +761,9 @@
           lastSettings = JSON.stringify(settings);
           save({vector:vectorData,editor:null,settings});
         }
-        ws.dispatchEvent(new CustomEvent('st:result', { detail: { text, original: sourceUrl || imgO.currentSrc || imgO.src } }));
+        ws.dispatchEvent(new CustomEvent('st:result', { detail: {
+          text, original: sourceUrl || imgO.currentSrc || imgO.src, pointMarks:restoring ? vectorData?.pointMarks : null,
+        } }));
         const paths = (text.match(/<path\b/g) || []).length;
         const cols = new Set((text.match(/(?:fill|stroke)="(#[0-9a-fA-F]{3,8})"/g) || []).map((m) => m.split('"')[1].toLowerCase()));
         const lines = /fill="none"/.test(text) && !/fill="#/.test(text);

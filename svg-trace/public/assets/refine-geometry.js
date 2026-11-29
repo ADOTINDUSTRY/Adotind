@@ -526,6 +526,7 @@
       seen.add(key);
       applied.push({action,index,point,before,after,...(e.geometry?{geometry:e.geometry,improvement:e.improvement}:{})});
     }
+    if (source.reviewed) contour.reviewed = ids.map(index=>source.reviewed[index]);
     return {contour,applied,skipped};
   }
   function createReviewer(sp,options={}) {

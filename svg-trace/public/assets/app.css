@@ -284,6 +284,8 @@ body.ed-open { overflow: hidden; }
 .ed-svg.box-selecting .ed-review-overlay:not(.has-review) { visibility: hidden; }
 .ed-box-anchors { fill: #fff; stroke: #3177b4; stroke-width: 1; pointer-events: none; }
 .ed-box-selected { fill: #1560d2; stroke: white; stroke-width: 1.4; pointer-events: none; }
+.ed-over .ed-reviewed { fill: #34d399; stroke: #075943; }
+.ed-over :is(.ed-reviewed.on,.ed-box-selected.ed-reviewed) { stroke: #1e6bff; stroke-width: 2.4; }
 .ed-marquee { fill: #2878ee20; stroke: #166bea; stroke-width: 1.5; stroke-dasharray: 5 3; vector-effect: non-scaling-stroke; pointer-events: none; }
 .ed-bar { gap: 5px 12px; padding: 7px 12px; }
 .ed-bar .btn:disabled { opacity: .45; cursor: default; }

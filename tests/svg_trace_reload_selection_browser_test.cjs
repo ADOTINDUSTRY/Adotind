@@ -23,6 +23,13 @@ async function exercise() {
   const stage = sessionStorage.getItem('test-stage');
   const reload = stage => { sessionStorage.setItem('test-stage', stage); location.reload(); return false; };
   function editorPaths() { return [...document.querySelectorAll('#ed-svg .ed-path')].map(p => p.getAttribute('d')); }
+  const svg = $('ed-svg');
+  function pointer(type, x, y) {
+    const pos = new DOMPoint(x,y).matrixTransform(svg.getScreenCTM());
+    svg.dispatchEvent(new PointerEvent(type,{bubbles:true,button:0,buttons:type === 'pointerup' ? 0 : 1,
+      pointerType:'mouse',pointerId:1,isPrimary:true,clientX:pos.x,clientY:pos.y}));
+  }
+  function click(x,y) { pointer('pointerdown',x,y); pointer('pointerup',x,y); }
   async function downloaded() {
     const xml = await (await fetch($('download').href)).text();
     return [...new DOMParser().parseFromString(xml, 'image/svg+xml').querySelectorAll('path')].map(p => p.getAttribute('d'));
@@ -50,14 +57,16 @@ async function exercise() {
     await wait(() => !$('edit').hidden, 'Initial test conversion failed');
     $('edit').click();
     await wait(() => !$('ed').hidden && $('ed-svg').getAttribute('viewBox'), 'Point editor did not open');
-    const svg = $('ed-svg');
+    const beforeMark = editorPaths().join('');
+    click(108,12);
+    const selected = svg.querySelector('.ed-node.on.ed-reviewed[data-ni="2"]');
+    expect(selected && getComputedStyle(selected).fill==='rgb(52, 211, 153)' && editorPaths().join('')===beforeMark,
+      'A single click must turn the point green without moving it');
+    click(25,60);
+    $('ed-show-points').click();
+    expect(svg.querySelector('.ed-box-anchors.ed-reviewed'),'A reviewed point must stay green after deselection');
     $('ed-box-select').click();
     expect($('ed-box-select').getAttribute('aria-pressed') === 'true', 'Selection tool did not activate');
-    function pointer(type, x, y) {
-      const pos = new DOMPoint(x,y).matrixTransform(svg.getScreenCTM());
-      svg.dispatchEvent(new PointerEvent(type,{bubbles:true,button:0,buttons:type === 'pointerup' ? 0 : 1,
-        pointerType:'mouse',pointerId:1,isPrimary:true,clientX:pos.x,clientY:pos.y}));
-    }
     pointer('pointerdown',65,80); pointer('pointermove',55,8); pointer('pointerup',55,8);
     expect(svg.querySelectorAll('.ed-box-selected').length === 2, 'Reverse-direction drag across two contours should select two points');
     svg.dispatchEvent(new KeyboardEvent('keydown',{key:'Delete',bubbles:true}));
@@ -77,15 +86,30 @@ async function exercise() {
     await wait(() => !$('ed').hidden && editorPaths().length === 2, 'Refresh should reopen the unfinished point editor');
     expect(countMidpoints(editorPaths()) === 0, 'Refresh lost the unapplied changes');
     expect($('ed-svg').getAttribute('viewBox') === sessionStorage.getItem('test-viewbox'), 'Refresh changed the editor zoom');
+    expect(svg.querySelector('.ed-box-anchors.ed-reviewed'), 'Refresh lost the reviewed point colour');
     $('ed-undo').click();
     expect(countMidpoints(editorPaths()) === 2, 'Refresh lost the grouped undo history');
     $('ed-redo').click(); $('ed-apply').click();
     expect($('ed').hidden && countMidpoints(await downloaded()) === 0, 'Done must update the downloadable SVG');
+    $('edit').click();
+    click(108,28);
+    expect(svg.querySelector('.ed-node.ed-reviewed[data-ni="1"]'),
+      'The green mark must follow the same node after deleting the preceding point and reopening');
+    click(108,12);
+    click(108,76);
+    expect(svg.querySelectorAll('.ed-box-selected.ed-reviewed').length===2,
+      'Both individually clicked points must be green when selected together');
+    $('ed-apply').click();
     return reload('workspace');
   }
   expect($('ed').hidden && !$('edit').hidden, 'Workspace mode should survive refresh after Done');
   const paths = await downloaded();
   expect(paths.length === 2 && countMidpoints(paths) === 0, 'The editable export changed after refresh');
+  $('edit').click();
+  if ($('ed-show-points').getAttribute('aria-pressed')!=='true') $('ed-show-points').click();
+  const marks = svg.querySelector('.ed-box-anchors.ed-reviewed')?.getAttribute('d') || '';
+  expect((marks.match(/M/g)||[]).length===2, 'Both reviewed points must persist after Done and refresh');
+  $('ed-cancel').click();
   const independent = new Promise(resolve => window.addEventListener('message', e => {
     if (e.origin === location.origin && e.data === 'trace-fresh-ok') resolve();
   }, {once:true}));
