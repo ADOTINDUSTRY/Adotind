@@ -7,6 +7,8 @@
   const scale = $('print-scale'), width = $('print-width'), ppi = $('print-ppi'), format = $('print-format');
   const run = $('print-run'), download = $('print-download'), progress = $('print-progress'), status = $('print-status');
   const panes = [...view.querySelectorAll('.print-image-pane')], zoomButtons = [...view.querySelectorAll('[data-print-zoom]')];
+  const zoomIn = $('print-zoom-in'), zoomOut = $('print-zoom-out'), zoomLevel = $('print-zoom-level');
+  const originalPpi = $('print-original-ppi');
   const maxSide = 8192, maxPixels = 24000000;
   const partBytes = Number(ws.dataset.printPartBytes) || 4194304;
   const endpoint = ws.dataset.convertUrl.replace(/\/convert$/,'/enhance');
@@ -69,15 +71,56 @@
     progress.hidden = !busy;
     refresh();
   }
-  function setZoom(value) {
+  function comparisonSize() {
+    if (completed) return completed;
+    const target = plan();
+    return target?.w ? target : source;
+  }
+  function fitFactor(pane) {
+    const size = comparisonSize();
+    const w = size?.w || size?.width, h = size?.h || size?.height;
+    return w && h ? Math.min(pane.clientWidth/w,pane.clientHeight/h) : 1;
+  }
+  function imageRect(pane) {
+    const img = pane.querySelector('img');
+    if (img.hidden || !img.naturalWidth) return null;
+    const rect = img.getBoundingClientRect();
+    if (zoom!=='fit') return rect;
+    const factor = Math.min(rect.width/img.naturalWidth,rect.height/img.naturalHeight);
+    const w = img.naturalWidth*factor, h = img.naturalHeight*factor;
+    return {left:rect.left+(rect.width-w)/2,top:rect.top+(rect.height-h)/2,width:w,height:h};
+  }
+  function setZoom(value,pivot) {
     zoom = value;
     view.dataset.zoom = value;
-    if (value!=='fit' && source?.width) {
-      const outputWidth = result.naturalWidth || plan()?.w || source.width;
-      view.style.setProperty('--print-preview-width',outputWidth*Number(value)+'px');
-    }
+    const size = comparisonSize(), width = size?.w || size?.width;
+    if (value!=='fit' && width) view.style.setProperty('--print-preview-width',width*Number(value)+'px');
+    zoomLevel.textContent = value==='fit' ? 'Fit' : Math.round(Number(value)*100)+'%';
+    zoomIn.disabled = zoomOut.disabled = !width;
     for (const button of zoomButtons) button.setAttribute('aria-pressed',String(button.dataset.printZoom===value));
-    for (const pane of panes) pane.scrollTo(0,0);
+    for (const pane of panes) {
+      const img = pivot && imageRect(pane);
+      if (!img) { pane.scrollTo(0,0); continue; }
+      const rect = pane.getBoundingClientRect();
+      pane.scrollTo({
+        left:pane.scrollLeft+img.left-rect.left+pivot.x*img.width-pivot.localX,
+        top:pane.scrollTop+img.top-rect.top+pivot.y*img.height-pivot.localY,
+      });
+    }
+  }
+  function adjustZoom(multiplier,pane,clientX,clientY) {
+    const img = imageRect(pane);
+    if (!img?.width || !img.height) return;
+    const fit = fitFactor(pane);
+    const current = zoom==='fit' ? fit : Number(zoom);
+    const next = Math.max(Math.min(fit/2,.125),Math.min(8,current*multiplier));
+    const rect = pane.getBoundingClientRect();
+    const x = clientX ?? rect.left+pane.clientWidth/2;
+    const y = clientY ?? rect.top+pane.clientHeight/2;
+    setZoom(String(next),{
+      x:Math.max(0,Math.min(1,(x-img.left)/img.width)), y:Math.max(0,Math.min(1,(y-img.top)/img.height)),
+      localX:x-rect.left, localY:y-rect.top,
+    });
   }
   function settingsChanged() {
     clearResult();
@@ -87,10 +130,37 @@
   }
   form.addEventListener('input',settingsChanged);
   for (const button of zoomButtons) button.addEventListener('click',()=>setZoom(button.dataset.printZoom));
-  for (const [index,pane] of panes.entries()) pane.addEventListener('scroll',()=>{
-    const other = panes[1-index];
-    if (other.scrollLeft!==pane.scrollLeft || other.scrollTop!==pane.scrollTop) other.scrollTo(pane.scrollLeft,pane.scrollTop);
-  });
+  const previewPane = () => original.hidden ? panes[1] : panes[0];
+  zoomIn.addEventListener('click',()=>adjustZoom(1.25,previewPane()));
+  zoomOut.addEventListener('click',()=>adjustZoom(1/1.25,previewPane()));
+  for (const [index,pane] of panes.entries()) {
+    pane.addEventListener('scroll',()=>{
+      const other = panes[1-index];
+      if (other.scrollLeft!==pane.scrollLeft || other.scrollTop!==pane.scrollTop) other.scrollTo(pane.scrollLeft,pane.scrollTop);
+    });
+    pane.addEventListener('wheel',event=>{
+      if (!event.deltaY || !imageRect(pane)) return;
+      event.preventDefault();
+      const delta = event.deltaY*(event.deltaMode===1 ? 16 : event.deltaMode===2 ? pane.clientHeight : 1);
+      const factor = Math.exp(Math.max(-.45,Math.min(.45,-delta*.002)));
+      adjustZoom(factor,pane,event.clientX,event.clientY);
+    },{passive:false});
+    let pan;
+    pane.addEventListener('pointerdown',event=>{
+      if (event.button!==0 || event.pointerType==='touch' || zoom==='fit' ||
+          !imageRect(pane) || (pane.scrollWidth<=pane.clientWidth && pane.scrollHeight<=pane.clientHeight)) return;
+      const rect = pane.getBoundingClientRect();
+      if (event.clientX>=rect.left+pane.clientWidth || event.clientY>=rect.top+pane.clientHeight) return;
+      pan = {id:event.pointerId,x:event.clientX,y:event.clientY,left:pane.scrollLeft,top:pane.scrollTop};
+      pane.setPointerCapture(event.pointerId);
+      pane.classList.add('panning');
+    });
+    pane.addEventListener('pointermove',event=>{
+      if (!pan || event.pointerId!==pan.id) return;
+      pane.scrollTo(pan.left+pan.x-event.clientX,pan.top+pan.y-event.clientY);
+    });
+    pane.addEventListener('lostpointercapture',()=>{ pan = null; pane.classList.remove('panning'); });
+  }
 
   ws.addEventListener('st:print-source',async event=>{
     request?.abort();
@@ -100,12 +170,21 @@
     original.removeAttribute('src');
     original.hidden = $('print-original-unavailable').hidden = true;
     $('print-original-size').textContent = '';
+    originalPpi.textContent = '';
+    setZoom('fit');
     setBusy(false);
     view.hidden = !event.detail?.url;
     if (view.hidden) { message('Open a PNG, JPEG, or WebP to begin.'); return; }
     const image = {file:event.detail.file,url:event.detail.url};
     source = image;
     original.src = image.url;
+    originalPpi.textContent = 'Reading PPI…';
+    Promise.resolve(window.svgTracePrintDensity?.(image.file)).catch(()=>null).then(density=>{
+      if (source!==image) return;
+      if (!density) { originalPpi.textContent = 'PPI not embedded'; return; }
+      const [x,y] = density.map(number=>(Math.round(number*10)/10).toLocaleString());
+      originalPpi.textContent = (x===y ? x : x+' × '+y)+' PPI';
+    });
     message('Reading the original image…');
     try {
       await original.decode();

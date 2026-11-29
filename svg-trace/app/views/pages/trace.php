@@ -254,6 +254,9 @@ $slider = static function (string $name, array $s): void { ?>
       <section class="print-view" id="print-view" aria-label="Original and enhanced images" hidden>
         <div class="print-preview-bar">
           <div class="ws-zoom" role="group" aria-label="Print preview zoom">
+            <button type="button" id="print-zoom-out" aria-label="Zoom out" title="Zoom out">−</button>
+            <output id="print-zoom-level" aria-label="Current zoom">Fit</output>
+            <button type="button" id="print-zoom-in" aria-label="Zoom in" title="Zoom in">+</button>
             <button type="button" data-print-zoom="fit" aria-pressed="true">Fit</button>
             <button type="button" data-print-zoom="1" aria-pressed="false">100%</button>
             <button type="button" data-print-zoom="2" aria-pressed="false">200%</button>
@@ -261,7 +264,7 @@ $slider = static function (string $name, array $s): void { ?>
           <a class="btn btn-primary btn-sm" id="print-download" download hidden>Download image</a>
         </div>
         <div class="print-comparison">
-          <figure><figcaption>Original <span id="print-original-size"></span></figcaption>
+          <figure><figcaption>Original <span class="print-original-measure"><span id="print-original-size"></span><span id="print-original-ppi"></span></span></figcaption>
             <div class="print-image-pane" tabindex="0" aria-label="Original image preview">
               <p id="print-original-unavailable" hidden>This device could not preview the original at full size. The server can still read and resize it.</p>
               <img id="print-original" alt="Original artwork" draggable="false" />

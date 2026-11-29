@@ -34,6 +34,8 @@ async function exercise() {
     'Images above the tracing limit must open in Print Enhance');
   check($('go').disabled,'Large print images must never start a trace upload');
   check($('print-original-size').textContent==='120 × 60 px','Wrong input size');
+  await wait(()=>$('print-original-ppi').textContent && !$('print-original-ppi').textContent.startsWith('Reading'),
+    'Original PPI status was not shown');
   set('print-scale','width');
   set('print-width','3000');
   check(!$('print-run').disabled && $('print-fit-note').textContent.includes('Automatically resized') &&
@@ -50,6 +52,17 @@ async function exercise() {
   check($('print-download').download==='small-print-240x120.png','Download should include the print dimensions');
   document.querySelector('[data-print-zoom="2"]').click();
   check($('print-view').style.getPropertyValue('--print-preview-width')==='480px','Both previews should zoom by the same factor');
+  $('print-zoom-in').click();
+  check($('print-zoom-level').textContent==='250%' && $('print-view').style.getPropertyValue('--print-preview-width')==='600px',
+    'Plus must zoom both previews and update the zoom readout');
+  $('print-zoom-out').click();
+  check($('print-zoom-level').textContent==='200%','Minus must zoom out');
+  const preview = $('print-original').parentElement, rect = preview.getBoundingClientRect();
+  const wheel = new WheelEvent('wheel',{bubbles:true,cancelable:true,deltaY:-100,clientX:rect.left+30,clientY:rect.top+30});
+  preview.dispatchEvent(wheel);
+  check(wheel.defaultPrevented && parseInt($('print-zoom-level').textContent,10)>200,'The wheel must zoom the preview');
+  document.querySelector('[data-print-zoom="fit"]').click();
+  check($('print-zoom-level').textContent==='Fit','Fit must reset the preview');
   module('trace');
   module('print');
   check(!$('print-download').hidden,'Moving between tools must keep the existing print result');
