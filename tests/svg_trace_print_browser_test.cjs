@@ -1,0 +1,88 @@
+'use strict';
+const assert = require('node:assert/strict');
+const {runTraceBrowser} = require('./helpers/svg_trace_browser.cjs');
+
+async function exercise() {
+  const $ = id=>document.getElementById(id);
+  const check = (ok,message)=>{ if (!ok) throw Error(message); };
+  const wait = async (predicate,message)=>{
+    for (let i=0;i<120;i++) {
+      if (predicate()) return;
+      await new Promise(resolve=>setTimeout(resolve,30));
+    }
+    throw Error(message+' ('+$('print-status').textContent+')');
+  };
+  const set = (id,value)=>{
+    $(id).value = value;
+    $(id).dispatchEvent(new Event('input',{bubbles:true}));
+  };
+  await wait(()=>$('ws').dataset.draftReady==='1','Workspace did not load');
+  const module = mode=>document.querySelector('.studio-modes [data-studio-mode="'+mode+'"]').click();
+  module('print');
+  check($('print-run').disabled,'Enhancement must require an original');
+  const raster = document.createElement('canvas');
+  raster.width = 120; raster.height = 60;
+  raster.getContext('2d').fillRect(20,10,55,40);
+  const files = new DataTransfer();
+  files.items.add(new File([await new Promise(resolve=>raster.toBlob(resolve))],'small.png',{type:'image/png'}));
+  $('file').files = files.files;
+  $('file').dispatchEvent(new Event('change',{bubbles:true}));
+  await wait(()=>!$('print-run').disabled,'Original preview did not load');
+  check(!$('print-view').hidden && $('ed').hidden,'Print uploads should stay in Print Enhance');
+  check($('print-original-size').textContent==='120 × 60 px','Wrong input size');
+  set('print-scale','width');
+  set('print-width','3000');
+  check($('print-run').disabled && $('print-status').textContent.includes('8,192'),'Oversize output needs a clear limit');
+  set('print-width','25.4');
+  set('print-ppi','240');
+  check($('print-size').textContent.includes('240 × 120 px') && $('print-source-density').textContent.includes('120 PPI'),
+    'The target size and original detail should be derived from the source');
+  $('print-run').click();
+  check(!$('print-progress').hidden,'Processing progress must be visible');
+  await wait(()=>!$('print-download').hidden,'No printable image appeared');
+  check($('print-result').naturalWidth===240 && $('print-result').naturalHeight===120,'Output must show the actual image dimensions');
+  check($('print-download').download==='small-print-240x120.png','Download should include the print dimensions');
+  document.querySelector('[data-print-zoom="2"]').click();
+  check($('print-view').style.getPropertyValue('--print-preview-width')==='480px','Both previews should zoom by the same factor');
+  module('trace');
+  module('print');
+  check(!$('print-download').hidden,'Moving between tools must keep the existing print result');
+  set('print-sharpen','60');
+  check($('print-download').hidden,'Changing settings must clear the old print result');
+}
+
+// Build a valid PNG for the test response without invoking the print engine.
+const {deflateSync} = require('node:zlib');
+function chunk(type,content) {
+  const payload = Buffer.concat([Buffer.from(type),content]);
+  let crc = 0xffffffff;
+  for (const byte of payload) {
+    crc ^= byte;
+    for (let i=0;i<8;i++) crc = (crc>>>1)^((crc&1)?0xedb88320:0);
+  }
+  const size = Buffer.alloc(4), checksum = Buffer.alloc(4);
+  size.writeUInt32BE(content.length);
+  checksum.writeUInt32BE((crc^0xffffffff)>>>0);
+  return Buffer.concat([size,payload,checksum]);
+}
+const header = Buffer.alloc(13);
+header.writeUInt32BE(240,0); header.writeUInt32BE(120,4); header[8] = 8;
+const output = Buffer.concat([Buffer.from('89504e470d0a1a0a','hex'),chunk('IHDR',header),
+  chunk('IDAT',deflateSync(Buffer.alloc(241*120))),chunk('IEND',Buffer.alloc(0))]);
+
+let requests = 0;
+runTraceBrowser(exercise,async (req,body)=>{
+  assert.equal(req.url,'/online-quote/svg-trace/enhance');
+  assert.equal(req.headers['x-csrf-token'],'test-token');
+  requests++;
+  const form = await new Response(body,{headers:{'Content-Type':req.headers['content-type']}}).formData();
+  assert.equal(form.get('image').name,'small.png');
+  assert.equal(form.get('width_mm'),'25.4');
+  assert.equal(form.get('ppi'),'240');
+  assert.equal(form.get('format'),'png');
+  await new Promise(resolve=>setTimeout(resolve,100));
+  return new Response(output,{headers:{'Content-Type':'image/png'}});
+}).then(()=>{
+  assert.equal(requests,1);
+  console.log('Print module, limits, print size, paired zoom and raster download passed.');
+}).catch(error=>{ console.error(error); process.exitCode = 1; });

@@ -13,6 +13,7 @@
   <script defer src="/online-quote/svg-trace/assets/review-reference.js"></script>
   <script defer src="/online-quote/svg-trace/assets/point-review.js"></script>
   <script defer src="/online-quote/svg-trace/assets/editor.js"></script>
+  <script defer src="/online-quote/svg-trace/assets/print-enhance.js"></script>
 </head>
 <body>
   <main><?php require $root . '/app/views/pages/trace.php'; ?></main>

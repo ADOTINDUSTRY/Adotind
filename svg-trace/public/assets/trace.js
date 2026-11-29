@@ -103,7 +103,7 @@
       if (button.dataset.studioMode===mode) button.setAttribute('aria-current','true');
       else button.removeAttribute('aria-current');
     }
-    $('studio-inspector-title').textContent = mode==='bitmap' ? 'Bitmap adjustments' : 'Trace settings';
+    $('studio-inspector-title').textContent = mode==='bitmap' ? 'Bitmap adjustments' : mode==='print' ? 'Print Enhance' : 'Trace settings';
   }
   function switchStudioMode(mode) {
     if (!studio) return;
@@ -291,10 +291,13 @@
     $('drop-label').textContent = file.name;
     if (previewable.includes(ext)) imgO.src = sourceUrl = URL.createObjectURL(file);
     else imgO.removeAttribute('src'); // shown after the server converts it
+    ws.dispatchEvent(new CustomEvent('st:print-source',{detail:{file,url:sourceUrl}}));
     view.hidden = false;
     zoom.fit();
-    const automaticUpload = !editingBitmap() && (presetSel.value === 'smart' || auto.checked);
-    setStatus(automaticUpload ? 'Uploading artwork…' : 'Ready. Choose a style and press Convert.',automaticUpload ? 'working' : '');
+    const printing = studio?.dataset.studioMode==='print';
+    const automaticUpload = !printing && !editingBitmap() && (presetSel.value === 'smart' || auto.checked);
+    setStatus(printing ? 'Image opened for print enhancement.' : automaticUpload ? 'Uploading artwork…' :
+      'Ready. Choose a style and press Convert.',automaticUpload ? 'working' : '');
     refreshGo();
     if (draft) {
       resumeTrace = automaticUpload;
@@ -302,7 +305,9 @@
       lastSettings = JSON.stringify(settings);
       save({source:{id:crypto.randomUUID(),name:file.name,file}, vector:null, editor:null, ai:null, settings});
     }
-    if (editingBitmap()) {
+    if (printing) {
+      ws.querySelector('[data-show="original"]').click();
+    } else if (editingBitmap()) {
       bitmapTab.click();
     } else if (presetSel.value === 'smart') {
       ws.querySelector('[data-show="split"]').click();
@@ -331,6 +336,7 @@
     sourceUrl = bitmapUrl = '';
     imgO.removeAttribute('src');
     imgBitmap.removeAttribute('src');
+    ws.dispatchEvent(new Event('st:print-source'));
     clearVector();
     $('drop-label').textContent = freshDropLabel;
     progress.hidden = true;
@@ -854,7 +860,7 @@
   }
   function restoreSettings(s) {
     if (!s) return;
-    if (['points','trace','bitmap','compare'].includes(s.studioMode)) setStudioMode(s.studioMode);
+    if (['points','trace','bitmap','compare','print'].includes(s.studioMode)) setStudioMode(s.studioMode);
     if (previewBackground && Array.isArray(s.previewColours)) {
       const [background,bgColour,vectorMode,inkColour] = s.previewColours;
       previewBackground.value = ['auto','none','custom'].includes(background) ? background : 'auto';
@@ -905,6 +911,7 @@
           new File([source.file],source.name,{type:source.file.type});
         sourceUrl = URL.createObjectURL(pendingFile);
         imgO.src = sourceUrl;
+        ws.dispatchEvent(new CustomEvent('st:print-source',{detail:{file:pendingFile,url:sourceUrl}}));
         $('drop-label').textContent = pendingFile.name;
         try {
           const files = new DataTransfer(); files.items.add(pendingFile); fileInput.files = files.files;
@@ -936,8 +943,10 @@
       ws.dataset.draftReady = '1';
       ws.dispatchEvent(new Event('st:draft-ready'));
     }
-    if (editingBitmap() && pendingFile) convert('bitmap');
-    else if (resume) convert();
+    if (studio?.dataset.studioMode!=='print') {
+      if (editingBitmap() && pendingFile) convert('bitmap');
+      else if (resume) convert();
+    }
   }
   if (draft) {
     function flush() {

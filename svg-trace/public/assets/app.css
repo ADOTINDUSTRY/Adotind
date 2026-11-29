@@ -436,7 +436,8 @@ body.ed-open { overflow: hidden; }
 .trace-studio[data-studio-mode="compare"] #ws .ws-stage,
 .trace-studio[data-studio-mode="points"]:not(:has(#view:not([hidden]) #edit[hidden])) #ws .ws-stage { grid-column: 2 / -1; }
 .trace-studio[data-studio-mode="points"]:has(#ed:not([hidden])) #ws .ws-stage { display: none; }
-.trace-studio .ws-stage:has(#view:not([hidden])) .studio-empty { display: none; }
+.trace-studio:not([data-studio-mode="print"]) .ws-stage:has(#view:not([hidden])) .studio-empty,
+.trace-studio[data-studio-mode="print"] .ws-stage:has(#print-view:not([hidden])) .studio-empty { display: none; }
 .studio-empty {
   display: grid; place-items: center; padding: 20px; text-align: center; background-color: var(--studio-paper);
   border: 1px solid #b9c7da; border-radius: 8px; min-height: 0;
@@ -494,7 +495,7 @@ body.ed-open { overflow: hidden; }
   .studio-top .btn { padding: .25rem .5rem; }
   .studio-brand h1 { font-size: .92rem; }
   .studio-file-actions { order: 3; flex-basis: 100%; }
-  .studio-modes { grid-template-columns: repeat(4,minmax(0,1fr)); padding: 4px 6px; }
+  .studio-modes { grid-template-columns: repeat(5,minmax(0,1fr)); padding: 4px 6px; }
   .studio-modes button { min-height: 34px; grid-auto-flow: column; align-items: center; justify-content: center; gap: 5px; }
   .studio-modes button span { font-size: 1.05rem; }
   .trace-studio[data-studio-mode="compare"] #ws .ws-stage,
@@ -505,6 +506,54 @@ body.ed-open { overflow: hidden; }
   .trace-studio .ws-canvas.split, .trace-studio .ws-canvas.bitmap { grid-template-columns: repeat(2,minmax(0,1fr)); }
   .trace-studio #ws .ws-canvas .vp { min-height: 180px; }
   .trace-studio .ws-stats { display: none; }
+}
+
+/* Print enhancement */
+.trace-studio:not([data-studio-mode="print"]) :is(.print-controls,.print-view),
+.trace-studio[data-studio-mode="print"] :is(#view,#go,.trace-options,#bitmap-tools,#trace-activity,#studio-export) { display: none; }
+.trace-studio[data-studio-mode="print"] #ws .ws-panel > .fine { display: none; }
+.print-controls fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
+.print-controls .field input[type="number"] {
+  width: 100%; padding: .45rem .6rem; border: 1px solid var(--line); border-radius: 8px;
+  background: var(--bg); color: var(--ink); font: inherit; font-weight: 500;
+}
+.print-controls select { width: 100%; }
+.print-size { margin: 0; font-size: .95rem; font-weight: 650; overflow-wrap: anywhere; }
+.print-source-density { display: block; margin-bottom: 12px; color: var(--muted); }
+.print-controls :is(.err,#print-status.err) { color: var(--err); }
+.print-controls progress { width: 100%; height: 8px; accent-color: var(--brand); }
+.print-controls #print-status { margin: 0; font-size: .84rem; color: var(--muted); }
+.print-view { display: grid; grid-template-rows: auto minmax(0,1fr); gap: 8px; min-height: 0; }
+.print-preview-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 7px; }
+.print-preview-bar button[aria-pressed="true"] { background: var(--brand); color: #fff; }
+.print-comparison { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 8px; min-height: 0; }
+.print-comparison figure {
+  display: grid; grid-template-rows: auto minmax(0,1fr); min-width: 0; min-height: 0; margin: 0;
+  border: 1px solid #bbc9dc; border-radius: 9px; overflow: hidden; background: #fff;
+}
+.print-comparison figcaption {
+  display: flex; flex-wrap: wrap; justify-content: space-between; gap: 3px 8px;
+  padding: 7px 10px; color: #243751; font-size: .84rem; font-weight: 650;
+}
+.print-comparison figcaption span { color: #486079; font-weight: 500; }
+.print-image-pane {
+  position: relative; overflow: auto; background-color: #edf1f6;
+  background-image: repeating-conic-gradient(#dce4ee 0 25%,transparent 0 50%);
+  background-size: 20px 20px;
+}
+.print-image-pane:focus-visible { outline: 2px solid #346bd4; outline-offset: -2px; }
+.print-image-pane img { display: block; width: 100%; height: 100%; object-fit: contain; user-select: none; }
+.print-view:not([data-zoom="fit"]) .print-image-pane img {
+  width: var(--print-preview-width,100%); height: auto; max-width: none;
+}
+.print-image-pane p {
+  position: absolute; inset: 50% 10px auto; transform: translateY(-50%); padding: 8px;
+  margin: 0; border-radius: 8px; background: #fff; color: #2f4564; text-align: center; font-size: .84rem;
+}
+@media (max-width: 860px) {
+  .print-view { min-height: 47dvh; }
+  .studio-modes button { gap: 3px; font-size: .7rem; }
+  .studio-modes button span { font-size: .95rem; }
 }
 .trace-ai-dialog { width: min(46rem, 94vw); max-height: 90dvh; overflow: auto; box-sizing: border-box; padding: 1.25rem;
   background: var(--panel); color: var(--ink); border: 1px solid var(--line); border-radius: 14px; box-shadow: var(--shadow); }

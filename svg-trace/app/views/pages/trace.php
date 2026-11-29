@@ -64,6 +64,7 @@ $slider = static function (string $name, array $s): void { ?>
     <button type="button" data-studio-mode="trace"><span aria-hidden="true">⌁</span>Trace</button>
     <button type="button" data-studio-mode="bitmap"><span aria-hidden="true">▧</span>Bitmap</button>
     <button type="button" data-studio-mode="compare"><span aria-hidden="true">◫</span>Compare</button>
+    <button type="button" data-studio-mode="print"><span aria-hidden="true">▤</span>Print</button>
   </nav>
   <?php endif; ?>
   <div class="wrap ws-grid" id="ws"<?= !empty($page['private_trace']) ? ' data-convert-url="/online-quote/svg-trace/convert"' : '' ?> data-presets="<?= StSecurity::e(json_encode($presetJson)) ?>" data-max-bytes="<?= $maxBytes ?>" data-exts="<?= StSecurity::e(json_encode($exts)) ?>" data-preview="<?= StSecurity::e(json_encode($preview)) ?>" data-labels="<?= StSecurity::e(implode(', ', $labels)) ?>">
@@ -84,6 +85,46 @@ $slider = static function (string $name, array $s): void { ?>
         <span class="muted">Up to <?= $maxSize ?> · <?= $maxPx ?> px</span>
         <span class="progress" id="progress" hidden><span></span></span>
       </label>
+      <?php if ($privateTrace): ?>
+      <form class="print-controls" id="print-controls" aria-label="Print enhancement settings">
+        <fieldset id="print-settings">
+          <label class="field" for="print-scale">Output size
+            <select id="print-scale">
+              <option value="1">Original resolution</option>
+              <option value="2" selected>2× resolution</option>
+              <option value="3">3× resolution</option>
+              <option value="4">4× resolution</option>
+              <option value="width">Set print width</option>
+            </select>
+          </label>
+          <label class="field" id="print-width-field" for="print-width" hidden>Print width (mm)
+            <input type="number" id="print-width" min="1" max="3000" step="0.1" value="300" />
+          </label>
+          <label class="field" for="print-ppi">Print resolution (PPI)
+            <input type="number" id="print-ppi" min="72" max="600" step="1" value="300" required />
+          </label>
+          <label class="field range" for="print-cleanup">
+            <span>Noise cleanup <output id="print-cleanup-value" for="print-cleanup">45</output></span>
+            <input type="range" id="print-cleanup" min="0" max="100" value="45" />
+          </label>
+          <label class="field range" for="print-sharpen">
+            <span>Sharpen details <output id="print-sharpen-value" for="print-sharpen">40</output></span>
+            <input type="range" id="print-sharpen" min="0" max="100" value="40" />
+          </label>
+          <label class="field" for="print-format">Download format
+            <select id="print-format">
+              <option value="png">PNG · lossless, keeps transparency</option>
+              <option value="jpeg">JPEG · high quality, white background</option>
+            </select>
+          </label>
+        </fieldset>
+        <p class="print-size" id="print-size" aria-live="polite"></p>
+        <small class="print-source-density" id="print-source-density"></small>
+        <button type="submit" class="btn btn-primary ws-go" id="print-run" disabled>Enhance image</button>
+        <progress id="print-progress" aria-label="Enhancing image" hidden></progress>
+        <p id="print-status" role="status" aria-live="polite">Open a PNG, JPEG, or WebP to begin.</p>
+      </form>
+      <?php endif; ?>
 
       <?php if ($privateTrace): ?>
       <button type="button" id="trace-reset" class="btn btn-sm ws-go" disabled>Start over</button>
@@ -204,6 +245,29 @@ $slider = static function (string $name, array $s): void { ?>
           <small><?= StSecurity::e(implode(', ', $labels)) ?> · Up to <?= $maxSize ?></small>
         </div>
       </div>
+      <section class="print-view" id="print-view" aria-label="Original and enhanced images" hidden>
+        <div class="print-preview-bar">
+          <div class="ws-zoom" role="group" aria-label="Print preview zoom">
+            <button type="button" data-print-zoom="fit" aria-pressed="true">Fit</button>
+            <button type="button" data-print-zoom="1" aria-pressed="false">100%</button>
+            <button type="button" data-print-zoom="2" aria-pressed="false">200%</button>
+          </div>
+          <a class="btn btn-primary btn-sm" id="print-download" download hidden>Download image</a>
+        </div>
+        <div class="print-comparison">
+          <figure><figcaption>Original <span id="print-original-size"></span></figcaption>
+            <div class="print-image-pane" tabindex="0" aria-label="Original image preview">
+              <img id="print-original" alt="Original artwork" draggable="false" />
+            </div>
+          </figure>
+          <figure><figcaption>Enhanced <span id="print-result-size"></span></figcaption>
+            <div class="print-image-pane" tabindex="0" aria-label="Enhanced image preview">
+              <p id="print-awaiting">Run Enhance image to see the result here.</p>
+              <img id="print-result" alt="Enhanced artwork for printing" draggable="false" hidden />
+            </div>
+          </figure>
+        </div>
+      </section>
       <?php else: ?>
       <div class="ws-status" id="status" role="status" aria-live="polite">Choose an image to begin.</div>
       <?php endif; ?>

@@ -58,14 +58,15 @@ function quote_svg_trace_dispatch(string $path): never
     header('X-Content-Type-Options: nosniff');
     $convert = $path === QUOTE_TRACE_URL . '/convert';
     $ai = $path === QUOTE_TRACE_URL . '/ai';
+    $enhance = $path === QUOTE_TRACE_URL . '/enhance';
     if (!online_quote_unlocked()) {
-        if ($convert || $ai) quote_svg_trace_json(403, ['error'=>'Open Online Quote and enter the testing PIN to trace your logo.']);
+        if ($convert || $ai || $enhance) quote_svg_trace_json(403, ['error'=>'Open Online Quote and enter the testing PIN to use SVG Trace.']);
         redirect('/online-quote?project=svgtrace', 303);
     }
     if (!isset(quote_project_catalog()['svgtrace'])) quote_svg_trace_json(404, ['error'=>'SVG Trace is unavailable.']);
     $root = quote_svg_trace_root();
     $method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
-    if ($convert || $ai) {
+    if ($convert || $ai || $enhance) {
         if ($method !== 'POST') {
             header('Allow: POST');
             quote_svg_trace_json(405, ['error'=>'Use a logo upload to trace.']);
@@ -76,6 +77,10 @@ function quote_svg_trace_dispatch(string $path): never
             svg_trace_ai_handle();
         }
         session_write_close();
+        if ($enhance) {
+            require_once __DIR__ . '/svg_trace_print.php';
+            quote_svg_trace_enhance($root);
+        }
         require_once $root . '/app/lib/conversion.php';
         quote_svg_trace_upload();
     }
@@ -85,7 +90,8 @@ function quote_svg_trace_dispatch(string $path): never
     }
     $assets = ['app.css'=>'text/css', 'trace.js'=>'application/javascript', 'editor.js'=>'application/javascript', 'ai.js'=>'application/javascript',
         'refine-geometry.js'=>'application/javascript', 'review-reference.js'=>'application/javascript',
-        'point-review.js'=>'application/javascript', 'tab-draft.js'=>'application/javascript'];
+        'point-review.js'=>'application/javascript', 'tab-draft.js'=>'application/javascript',
+        'print-enhance.js'=>'application/javascript'];
     foreach ($assets as $name => $type) {
         if ($path === QUOTE_TRACE_URL . '/assets/' . $name) {
             session_write_close();
@@ -107,14 +113,14 @@ function quote_svg_trace_dispatch(string $path): never
     exit;
 }
 
-function quote_svg_trace_upload(): never
+function quote_svg_trace_raster_upload(): array
 {
     $file = $_FILES['image'] ?? [];
     if (in_array($file['error'] ?? null,[UPLOAD_ERR_INI_SIZE,UPLOAD_ERR_FORM_SIZE],true) || ($file['size'] ?? 0) > QUOTE_TRACE_MAX_BYTES) {
-        quote_svg_trace_json(413, ['error'=>'Choose a logo up to 8 MB.']);
+        quote_svg_trace_json(413, ['error'=>'Choose an image up to 8 MB.']);
     }
     if (($file['error'] ?? null) !== UPLOAD_ERR_OK || !is_uploaded_file($file['tmp_name'])) {
-        quote_svg_trace_json(422, ['error'=>'Choose a PNG, JPEG or WebP logo.']);
+        quote_svg_trace_json(422, ['error'=>'Choose a PNG, JPEG or WebP image.']);
     }
     $source = $file['tmp_name'];
     $size = @getimagesize($source);
@@ -122,8 +128,14 @@ function quote_svg_trace_upload(): never
         quote_svg_trace_json(422, ['error'=>'The uploaded image must be a valid PNG, JPEG or WebP.']);
     }
     if (max($size[0], $size[1]) > QUOTE_TRACE_MAX_SIDE) {
-        quote_svg_trace_json(422, ['error'=>'Resize the longest edge of your logo to 4,096 pixels or less.']);
+        quote_svg_trace_json(422, ['error'=>'Resize the longest edge of the source image to 4,096 pixels or less.']);
     }
+    return [$source, $size];
+}
+
+function quote_svg_trace_upload(): never
+{
+    [$source, $size] = quote_svg_trace_raster_upload();
     $lock = fopen(sys_get_temp_dir() . '/adot-quote-svg-trace.lock', 'c');
     if (!$lock || !flock($lock, LOCK_EX | LOCK_NB)) {
         header('Retry-After: 5');

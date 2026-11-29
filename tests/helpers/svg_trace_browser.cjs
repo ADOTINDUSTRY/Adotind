@@ -48,6 +48,11 @@ async function runTraceBrowser(exercise, handlePost) {
           return;
         }
         const data = await handlePost(req, body);
+        if (data instanceof Response) {
+          res.writeHead(data.status,Object.fromEntries(data.headers));
+          res.end(Buffer.from(await data.arrayBuffer()));
+          return;
+        }
         res.writeHead(200, {'Content-Type':'application/json'}); res.end(JSON.stringify(data)); return;
       }
       const asset = /^\/online-quote\/svg-trace\/assets\/([\w-]+\.(?:js|css))$/.exec(req.url);
