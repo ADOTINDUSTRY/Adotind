@@ -46,7 +46,10 @@ $slider = static function (string $name, array $s): void { ?>
 <section class="section-st ws">
   <div class="wrap ws-grid" id="ws"<?= !empty($page['private_trace']) ? ' data-convert-url="/online-quote/svg-trace/convert"' : '' ?> data-presets="<?= StSecurity::e(json_encode($presetJson)) ?>" data-max-bytes="<?= $maxBytes ?>" data-exts="<?= StSecurity::e(json_encode($exts)) ?>" data-preview="<?= StSecurity::e(json_encode($preview)) ?>" data-labels="<?= StSecurity::e(implode(', ', $labels)) ?>">
     <aside class="ws-panel">
-      <h1 class="ws-title"><?= !empty($page['private_trace']) ? 'A Dot SVG Trace' : 'Trace an image' ?></h1>
+      <div class="ws-title-row">
+        <h1 class="ws-title"><?= $privateTrace ? 'A Dot SVG Trace' : 'Trace an image' ?></h1>
+        <button type="button" class="btn btn-sm" data-trace-guide aria-haspopup="dialog">Tools &amp; shortcuts <kbd>?</kbd></button>
+      </div>
 
       <label class="drop" id="drop" for="file">
         <input type="file" id="file" name="image" accept="<?= StSecurity::e(implode(',', array_map(static fn(string $e): string => '.' . $e, $exts))) ?>" hidden />
@@ -229,6 +232,7 @@ $slider = static function (string $name, array $s): void { ?>
   <div class="ed" id="ed" hidden role="dialog" aria-modal="true" aria-label="Edit points">
     <div class="ed-bar">
       <strong class="ed-title">Edit points</strong>
+      <button type="button" class="btn btn-sm" data-trace-guide aria-haspopup="dialog">Tools &amp; shortcuts <kbd>?</kbd></button>
       <?php if (!empty($page['private_trace'])): ?>
       <button type="button" class="btn btn-sm ed-refine-toggle" id="ed-ai" aria-expanded="false" aria-controls="ed-refine-panel">AI curve review</button>
       <?php endif; ?>
@@ -319,29 +323,87 @@ $slider = static function (string $name, array $s): void { ?>
     <div class="ed-foot">
       <span id="ed-info"></span>
       <span class="muted">Left-drag to select points. Middle-drag to pan. Double-click a line to add a point.</span>
-      <details class="ed-keys" id="ed-keys">
-        <summary>Keyboard shortcuts <kbd>?</kbd></summary>
-        <dl>
-          <dt>Ctrl / Cmd + click</dt><dd>Add or remove a point from the selection</dd>
-          <dt>S</dt><dd>Make one straight line between two points, or smooth one point</dd>
-          <dt>C / L</dt><dd>Convert to curve / straighten</dd>
-          <dt>I</dt><dd>Insert a point where you selected a segment</dd>
-          <dt>Left-drag</dt><dd>Freehand select, or box select when Box select is on. Hold Shift to add points</dd>
-          <dt>Middle-drag</dt><dd>Pan the artwork</dd>
-          <dt>B</dt><dd>Toggle Box select</dd>
-          <dt>Delete / Backspace</dt><dd>Remove the selected points</dd>
-          <dt>Shift + Delete</dt><dd>Remove the whole shape</dd>
-          <dt>[ / ]</dt><dd>Previous / next point, including inner contours</dd>
-          <dt>Arrow keys</dt><dd>Move selected points 10 screen pixels. Hold Shift for 1 pixel</dd>
-          <dt>Alt + drag handle</dt><dd>Move one handle independently</dd>
-          <dt>F / 0</dt><dd>Fit selected shape / fit all artwork</dd>
-          <dt>Ctrl / Cmd + Z</dt><dd>Undo. Add Shift to redo</dd>
-          <dt>Ctrl + Y</dt><dd>Redo</dd>
-          <dt>Esc</dt><dd>Close shortcuts or clear selection</dd>
-        </dl>
-      </details>
     </div>
   </div>
+  <dialog id="trace-guide" class="trace-guide" aria-labelledby="trace-guide-title">
+    <form method="dialog" class="trace-guide-heading">
+      <h2 id="trace-guide-title">SVG Trace tools &amp; shortcuts</h2>
+      <button class="btn btn-sm" autofocus>Close <kbd>Esc</kbd></button>
+    </form>
+    <label class="trace-guide-search" for="trace-guide-search">Find a tool or shortcut</label>
+    <input type="search" id="trace-guide-search" placeholder="Search tools and shortcuts" />
+    <div class="trace-guide-results" id="trace-guide-results">
+      <p id="trace-guide-empty" role="status" hidden>No tools or shortcuts match your search.</p>
+      <?php if ($privateTrace): ?>
+      <section data-guide-section>
+        <h3>Trace &amp; export</h3>
+        <dl>
+          <div><dt>One-Click Trace</dt><dd>Drop or choose a PNG, JPEG, or WebP to trace automatically. It detects single or multiple colours and removes a solid background when detected.</dd></div>
+          <div><dt>Progress</dt><dd>See upload, preparation, tracing, SVG checks, and any errors. Your work and progress stay in the tab on refresh.</dd></div>
+          <div><dt>Fine-Tune (Optional)</dt><dd>Change style, colour count, background removal, speckle removal, smoothness, corner sharpness, layers, curve type, and precision. Use Trace again or turn on automatic retracing.</dd></div>
+          <div><dt>Output</dt><dd>Choose Filled shapes, Outlines for cutting, or Centre lines for neon and engraving.</dd></div>
+          <div><dt>Start over</dt><dd>Cancel the current trace and clear the tab’s artwork, edits, settings, and progress.</dd></div>
+          <div><dt>Download SVG</dt><dd>Save the current vector. In Edit points, use Download edited SVG for work in progress or Done to apply it to the workspace.</dd></div>
+        </dl>
+      </section>
+      <section data-guide-section>
+        <h3>Prepare the bitmap</h3>
+        <dl>
+          <div><dt>Edit bitmap first</dt><dd>Open the original beside the prepared bitmap. Choose Auto, Colour layers, or Black &amp; white.</dd></div>
+          <div><dt>Black / white cut-off</dt><dd>Adjust which tones become ink. Zoom in to check thin strokes and letter holes before tracing.</dd></div>
+          <div><dt>Noise cleanup / Edge sharpening</dt><dd>Reduce speckles and JPEG artifacts or make edges crisper. Check the result against the original.</dd></div>
+          <div><dt>Colour layers / Ink colour</dt><dd>Replace a detected colour in a multicolour bitmap, or set the ink for the solid-logo preset.</dd></div>
+          <div><dt>Trace this bitmap</dt><dd>Generate an SVG using the bitmap adjustments you just previewed.</dd></div>
+        </dl>
+      </section>
+      <section data-guide-section>
+        <h3>Inspect the preview</h3>
+        <dl>
+          <div><dt>Side by side / Wipe</dt><dd>See the original and trace in separate panes or reveal them with the Wipe slider. Original and Vector show one pane.</dd></div>
+          <div><dt>Compare</dt><dd>Overlay the curve on the original. Change its opacity, show anchors, and adjust Smoothness to see the points in view and the total count update at the same zoom.</dd></div>
+          <div><dt>Preview background / SVG colour</dt><dd>Set a background colour or choose No colour for the preview. Pick a custom SVG ink or restore the original colours. SVG ink carries into Edit points and the download.</dd></div>
+          <div><dt>Show lines only</dt><dd>Inspect outlines without fill. Edit points has its own Lines only toggle. In its filled view, closed contours have colour and open curves show their gaps.</dd></div>
+          <div><dt>Preview zoom &amp; pan</dt><dd>Scroll or double-click to zoom and drag to pan the preview. Use +, −, Fit, or 100% for preset views.</dd></div>
+        </dl>
+      </section>
+      <?php endif; ?>
+      <section data-guide-section>
+        <h3>Select &amp; navigate points</h3>
+        <dl>
+          <div><dt>Click a shape or point</dt><dd>Show that shape’s anchors or select one point and its handles.</dd></div>
+          <div><dt>Ctrl / Cmd + click</dt><dd>Add or remove a point from the selection.</dd></div>
+          <div><dt>Left-drag / B</dt><dd>Draw a freehand lasso to select points. Press B or click Box select for a rectangle. Hold Shift while dragging to add another area.</dd></div>
+          <div><dt>Middle-drag / Scroll</dt><dd>Middle-drag to pan without losing the selection. Scroll to zoom around the pointer.</dd></div>
+          <div><dt>[ / ]</dt><dd>Select the previous or next point, including points on inner contours.</dd></div>
+          <div><dt>F / 0</dt><dd>Fit the selected shape or fit all the artwork. Use Show original to see the bitmap beneath the vector.</dd></div>
+          <div><dt>Esc / ?</dt><dd>Esc closes this guide or clears the selection. Press ? to open the guide.</dd></div>
+        </dl>
+      </section>
+      <section data-guide-section>
+        <h3>Edit curves &amp; shapes</h3>
+        <dl>
+          <div><dt>Arrow keys / Shift + arrow</dt><dd>Move all selected points and their handles 10 screen pixels. Hold Shift for a 1-pixel move. The screen distance stays fixed at any zoom.</dd></div>
+          <div><dt>Drag a point or handle</dt><dd>Drag a square to move an anchor or a round handle to reshape its curve. Hold Alt to adjust a handle independently.</dd></div>
+          <div><dt>I / Double-click a line</dt><dd>Insert a point on a selected segment or at the position where you double-click.</dd></div>
+          <div><dt>S / Straighten segment</dt><dd>Select two endpoints to replace the span with one straight line. Points in between are removed. On a closed contour, the shorter route is used for non-adjacent points. With one point, S smooths the join.</dd></div>
+          <div><dt>C / L</dt><dd>Convert the selected segment to a Bézier curve or straighten it.</dd></div>
+          <div><dt>Delete / Backspace</dt><dd>Remove selected points. Use Shift + Delete to remove the selected shape and its contours.</dd></div>
+          <div><dt>Ctrl / Cmd + Z</dt><dd>Undo. Add Shift to redo, or use the Redo button. Ctrl + Y also redoes.</dd></div>
+          <div><dt>Trace lettering / Done / Cancel</dt><dd>Retrace with the lettering preset, apply your edits, or close and discard pending edits.</dd></div>
+        </dl>
+      </section>
+      <?php if ($privateTrace): ?>
+      <section data-guide-section>
+        <h3>AI &amp; cleanup</h3>
+        <dl>
+          <div><dt>AI curve review</dt><dd>Review selected points, a contour, or the drawing against the original. Inspect each suggested edit in close-up, then apply one, skip it, or apply all.</dd></div>
+          <div><dt>Quick cleanup</dt><dd>Find local curve cleanup suggestions from the AI curve review panel.</dd></div>
+          <div><dt>Redraw image with AI</dt><dd>Open Fine-Tune to generate a separate vector proposal. Compare it with the original before choosing Use these curves.</dd></div>
+        </dl>
+      </section>
+      <?php endif; ?>
+    </div>
+  </dialog>
   <?php if (!empty($page['private_trace'])): ?>
   <dialog id="trace-ai-dialog" class="trace-ai-dialog" aria-labelledby="trace-ai-title">
     <form method="dialog" class="ai-heading"><h2 id="trace-ai-title">AI Trace</h2><button class="btn btn-sm" aria-label="Close">Close</button></form>

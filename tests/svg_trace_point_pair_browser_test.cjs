@@ -12,6 +12,18 @@ async function exercise() {
     throw Error(message);
   };
   await until(()=>$('ws').dataset.draftReady==='1','Draft did not initialise');
+  const guide = $('trace-guide'), guideSearch = $('trace-guide-search');
+  $('ws').querySelector('[data-trace-guide]').click();
+  check(guide.open && guide.textContent.includes('One-Click Trace'),'Workspace tools guide did not open');
+  guideSearch.value='shift arrow';
+  guideSearch.dispatchEvent(new Event('input'));
+  const matches=[...guide.querySelectorAll('dl > div:not([hidden])')];
+  check(matches.length===1 && matches[0].textContent.includes('1-pixel'),'Guide search did not find the arrow shortcut');
+  guideSearch.value='absent tool name';
+  guideSearch.dispatchEvent(new Event('input'));
+  check(!$('trace-guide-empty').hidden,'Guide search needs an empty state');
+  guide.querySelector('button').click();
+  check(!guide.open,'Guide Close button failed');
   const raster=document.createElement('canvas');
   const files=new DataTransfer();
   files.items.add(new File([await new Promise(resolve=>raster.toBlob(resolve))],'curved.png',{type:'image/png'}));
@@ -87,6 +99,11 @@ async function exercise() {
   }
   click(svg,10,20,true); click(svg,70,30,true);
   const curveBefore=path.getAttribute('d');
+  svg.dispatchEvent(new KeyboardEvent('keydown',{key:'?',bubbles:true,cancelable:true}));
+  check(guide.open && guideSearch.value==='','Question mark did not reopen the full guide from Edit points');
+  svg.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowRight',bubbles:true,cancelable:true}));
+  check(path.getAttribute('d')===curveBefore,'Arrow key edited the drawing under the open guide');
+  guide.querySelector('button').click();
   const coordinates = d => d.match(/[-\d.]+/g).map(Number);
   nudge('ArrowRight',10,0);
   const initial=coordinates(curveBefore), shifted=coordinates(path.getAttribute('d')), distance=shifted[0]-initial[0];
@@ -148,5 +165,5 @@ const svg='<svg xmlns="http://www.w3.org/2000/svg" width="180" height="100" view
   '<path d="M110 20H150V70H110Z M120 30H140V60H120Z M155 20L170 30L155 40" fill="#122047" fill-rule="evenodd"/>'+
   '<path d="M155 60L165 60L180 60L180 96L145 96L145 60Z" fill="#122047"/></svg>';
 runTraceBrowser(exercise,async()=>({svg,width:180,height:100,duration_ms:20}))
-  .then(()=>console.log('Freehand and box selection, middle-drag pan, point nudges, line display, straightening, undo and colour export passed.'))
+  .then(()=>console.log('Tools guide and search, freehand/box selection, pan, fixed nudges, lines, straightening, undo and colour export passed.'))
   .catch(error=>{console.error(error);process.exitCode=1;});

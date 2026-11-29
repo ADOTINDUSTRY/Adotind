@@ -8,6 +8,45 @@
   const presets = JSON.parse(ws.dataset.presets || '{}');
   const maxBytes = parseInt(ws.dataset.maxBytes || '0', 10);
   const $ = (id) => document.getElementById(id);
+  const guide = $('trace-guide');
+  if (guide) {
+    const search = $('trace-guide-search'), results = $('trace-guide-results');
+    const sections = [...results.querySelectorAll('[data-guide-section]')].map(section=>({
+      section,
+      title:section.querySelector('h3').textContent.toLowerCase(),
+      entries:[...section.querySelectorAll('dl > div')].map(row=>({row,text:row.textContent.toLowerCase()})),
+    }));
+    function filterGuide() {
+      const terms = search.value.toLowerCase().trim().split(/\s+/).filter(Boolean);
+      let count = 0;
+      for (const {section,title,entries} of sections) {
+        const visible = entries.filter(({row,text})=> {
+          row.hidden = !terms.every(term=>text.includes(term) || title.includes(term));
+          return !row.hidden;
+        }).length;
+        section.hidden = !visible;
+        count += visible;
+      }
+      $('trace-guide-empty').hidden = count>0;
+      results.scrollTop = 0;
+    }
+    function openGuide() {
+      if (guide.open || document.querySelector('dialog[open]')) return;
+      search.value = '';
+      filterGuide();
+      guide.showModal();
+    }
+    document.querySelectorAll('[data-trace-guide]').forEach(button=>button.addEventListener('click',openGuide));
+    search.addEventListener('input',filterGuide);
+    document.addEventListener('keydown', event=>{
+      if (event.key!=='?' || event.isComposing || event.ctrlKey || event.metaKey || event.altKey ||
+          event.target.closest?.('input,textarea,select,[contenteditable=true]')) return;
+      if (guide.open) guide.close();
+      else if (!document.querySelector('dialog[open]')) openGuide();
+      else return;
+      event.preventDefault();
+    });
+  }
   const fileInput = $('file'), drop = $('drop'), go = $('go'), statusEl = $('status');
   const presetSel = $('preset'), view = $('view'), canvas = $('canvas'), auto = $('auto'), wire = $('wire');
   const imgO = $('img-original'), imgV = $('img-vector'), stats = $('stats'), dl = $('download');

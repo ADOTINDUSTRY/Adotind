@@ -464,7 +464,7 @@
   const close = () => {
     if (!ed.hidden) {
       pointReview?.close();
-      ed.hidden = true; ws.inert = false; $('ed-keys').open = false;
+      ed.hidden = true; ws.inert = false;
       document.body.classList.remove('ed-open'); openBtn.focus();
       scheduleEditorDraft();
     }
@@ -489,7 +489,7 @@
       if (path.dirty || path.removed) edits.push({ pi, subs:path.subs, removed:path.removed });
     });
     return {version:1, base:sourceStamp(), edits, undo, redo, view, sel, node, seg,
-      showOriginal:showOrig.checked, linesOnly, keysOpen:$('ed-keys').open, box:captureBoxSelection(),
+      showOriginal:showOrig.checked, linesOnly, box:captureBoxSelection(),
       review:pointReview?.captureDraft()};
   }
   function scheduleEditorDraft() {
@@ -522,7 +522,6 @@
     showOrig.checked = saved.showOriginal !== false;
     showOriginal();
     setLinesOnly(!!saved.linesOnly);
-    $('ed-keys').open = !!saved.keysOpen;
     pointReview?.restoreDraft(saved.review);
     if (Array.isArray(saved.view) && saved.view.length === 4 && saved.view.every(Number.isFinite) && saved.view[2] > 0 && saved.view[3] > 0) {
       view = saved.view.slice();
@@ -1120,7 +1119,7 @@
   window.addEventListener('resize', () => { if (!ed.hidden) draw(); });
 
   document.addEventListener('keydown', (e) => {
-    if (ed.hidden || $('trace-ai-dialog')?.open || e.isComposing || e.altKey || act) return;
+    if (ed.hidden || $('trace-ai-dialog')?.open || $('trace-guide')?.open || e.isComposing || e.altKey || act) return;
     if (e.target.matches?.('input:not([type=checkbox]), textarea, select, [contenteditable=true]')) return;
     const key = e.key.toLowerCase(), mod = e.ctrlKey || e.metaKey;
     const command = mod ? (key === 'z' ? (e.shiftKey ? 'redo' : 'undo') : key === 'y' ? 'redo' : null)
@@ -1128,10 +1127,8 @@
           delete:e.shiftKey ? 'delete-shape' : 'delete', backspace:'delete'})[key];
     if (command) { e.preventDefault(); if (!e.repeat) $('ed-' + command).click(); return; }
     if (mod) return;
-    if (key === '?') { e.preventDefault(); $('ed-keys').open = !$('ed-keys').open; return; }
     if (key === 'escape') {
-      if ($('ed-keys').open) $('ed-keys').open = false;
-      else if (multiSelected()) clearBoxSelection();
+      if (multiSelected()) clearBoxSelection();
       else if (node || seg) node = seg = null;
       else sel = -1;
       draw(); return;
