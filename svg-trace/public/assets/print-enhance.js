@@ -7,6 +7,7 @@
   const scale = $('print-scale'), width = $('print-width'), ppi = $('print-ppi'), format = $('print-format');
   const run = $('print-run'), download = $('print-download'), progress = $('print-progress'), status = $('print-status');
   const panes = [...view.querySelectorAll('.print-image-pane')], zoomButtons = [...view.querySelectorAll('[data-print-zoom]')];
+  const sourceSideLimit = Number(ws.dataset.printMaxSide), sourcePixelLimit = Number(ws.dataset.printMaxPixels);
   let source = null, request = null, resultUrl = '', zoom = 'fit';
 
   function message(text, error = false) {
@@ -48,6 +49,7 @@
   }
   function setBusy(busy) {
     settings.disabled = busy;
+    progress.removeAttribute('value');
     progress.hidden = !busy;
     refresh();
   }
@@ -92,9 +94,10 @@
     try {
       await original.decode();
       if (source!==image) return;
-      if (Math.max(original.naturalWidth,original.naturalHeight)>4096) {
+      if (Math.max(original.naturalWidth,original.naturalHeight)>sourceSideLimit ||
+          original.naturalWidth*original.naturalHeight>sourcePixelLimit) {
         $('print-original-size').textContent = dimensions(original.naturalWidth,original.naturalHeight);
-        message('The source image must be 4,096 pixels or less on its longest side.',true);
+        message('Print accepts up to '+sourceSideLimit.toLocaleString()+' pixels per side and '+sourcePixelLimit/1000000+' megapixels.',true);
         return;
       }
       image.width = original.naturalWidth;
@@ -106,6 +109,37 @@
       if (source===image) message('This image could not be opened. Try another PNG, JPEG, or WebP.',true);
     }
   });
+  function sendImage(body,signal) {
+    return new Promise((resolve,reject)=>{
+      const xhr = new XMLHttpRequest();
+      xhr.open('POST',ws.dataset.convertUrl.replace(/\/convert$/,'/enhance'));
+      xhr.responseType = 'blob';
+      xhr.timeout = 300000;
+      xhr.setRequestHeader('X-CSRF-Token',document.querySelector('meta[name="csrf-token"]').content);
+      xhr.upload.onprogress = event=>{
+        if (signal.aborted || !event.lengthComputable) return;
+        progress.max = event.total;
+        progress.value = event.loaded;
+        message('Uploading image… '+Math.round(100*event.loaded/event.total)+'%');
+      };
+      xhr.upload.onload = ()=>{
+        if (signal.aborted) return;
+        progress.removeAttribute('value');
+        message('Enhancing and resizing the image…');
+      };
+      xhr.onload = async ()=>{
+        if (xhr.status>=200 && xhr.status<300) { resolve(xhr.response); return; }
+        let error = 'The server could not enhance this image ('+xhr.status+'). Try again.';
+        try { error = JSON.parse(await xhr.response.text()).error || error; } catch (_) { /* Web server response. */ }
+        reject(Error(error));
+      };
+      xhr.onerror = ()=>reject(Error('The connection stopped during the upload or processing. Try again.'));
+      xhr.ontimeout = ()=>reject(Error('The upload or processing timed out. Try again.'));
+      xhr.onabort = ()=>reject(Error('Upload cancelled.'));
+      signal.addEventListener('abort',()=>xhr.abort(),{once:true});
+      xhr.send(body);
+    });
+  }
   form.addEventListener('submit',async event=>{
     event.preventDefault();
     const target = refresh();
@@ -123,19 +157,11 @@
     request = controller;
     clearResult();
     setBusy(true);
-    message('Enhancing and resizing the image…');
+    message('Uploading image…');
     try {
-      const response = await fetch(ws.dataset.convertUrl.replace(/\/convert$/,'/enhance'),{
-        method:'POST', credentials:'same-origin', signal:controller.signal, body,
-        headers:{'X-CSRF-Token':document.querySelector('meta[name="csrf-token"]').content},
-      });
-      if (!response.ok) {
-        const data = await response.json().catch(()=>null);
-        throw Error(data?.error || 'The server could not enhance this image. Try again.');
-      }
-      const blob = await response.blob();
+      const blob = await sendImage(body,controller.signal);
       if (request!==controller) return;
-      if (blob.type!=='image/'+output || !blob.size) throw Error('No print image was returned. Try again.');
+      if (blob?.type!=='image/'+output || !blob.size) throw Error('No print image was returned. Try again.');
       result.src = resultUrl = URL.createObjectURL(blob);
       await result.decode();
       if (request!==controller) return;

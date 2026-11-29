@@ -3,7 +3,7 @@ declare(strict_types=1);
 
 function quote_svg_trace_enhance(string $root): never
 {
-    [$source] = quote_svg_trace_raster_upload();
+    [$source] = quote_svg_trace_raster_upload(true);
     $scale = $_POST['scale'] ?? '';
     $format = $_POST['format'] ?? '';
     $integer = static fn (string $key, int $min, int $max): int|false =>

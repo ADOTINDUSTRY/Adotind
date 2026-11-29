@@ -511,6 +511,8 @@ body.ed-open { overflow: hidden; }
 /* Print enhancement */
 .trace-studio:not([data-studio-mode="print"]) :is(.print-controls,.print-view),
 .trace-studio[data-studio-mode="print"] :is(#view,#go,.trace-options,#bitmap-tools,#trace-activity,#studio-export) { display: none; }
+.trace-studio:not([data-studio-mode="print"]) .print-upload-limit,
+.trace-studio[data-studio-mode="print"] .trace-upload-limit { display: none; }
 .trace-studio[data-studio-mode="print"] #ws .ws-panel > .fine { display: none; }
 .print-controls fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
 .print-controls .field input[type="number"] {

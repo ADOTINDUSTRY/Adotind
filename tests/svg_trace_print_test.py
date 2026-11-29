@@ -71,6 +71,18 @@ class PrintEnhanceTest(TestCase):
             self.assertLess(after, before * 0.72)
             self.assertEqual(result.getpixel((31, 40)), (25, 25, 25))
 
+    def test_large_source_can_be_resized_for_print(self):
+        source = self.directory / "wide.png"
+        output = self.directory / "smaller.png"
+        image = Image.new("RGBA", (7000, 1400))
+        ImageDraw.Draw(image).rectangle((500, 300, 6000, 1000), fill=(17, 83, 123, 255))
+        image.save(source)
+        self.run_engine(source, output, "width", "254", "300", "0", "0", "png")
+        with Image.open(output) as result:
+            self.assertEqual(result.size, (3000, 600))
+            self.assertEqual(result.getpixel((0, 0))[3], 0)
+            self.assertEqual(result.getpixel((1500, 300)), (17, 83, 123, 255))
+
 
 if __name__ == "__main__":
     main()

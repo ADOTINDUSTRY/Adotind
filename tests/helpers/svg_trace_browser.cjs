@@ -23,11 +23,14 @@ async function runTraceBrowser(exercise, handlePost) {
   const render = `
     require 'svg-trace/app/lib/security.php';
     require 'svg-trace/app/lib/engine.php';
+    require 'app/lib/quote_svg_trace.php';
     $root = realpath('svg-trace');
     $csrf = 'test-token';
     function e($s) { return htmlspecialchars($s, ENT_QUOTES); }
     $page = ['private_trace'=>true,'presets'=>StEngine::PRESETS,
-      'upload'=>['max_bytes'=>8388608,'max_dimension_px'=>4096,'formats'=>[['PNG',['png'],true]]]];
+      'upload'=>['max_bytes'=>QUOTE_TRACE_MAX_BYTES,'max_dimension_px'=>QUOTE_TRACE_MAX_SIDE,
+        'print_max_bytes'=>QUOTE_PRINT_MAX_BYTES,'print_max_side'=>QUOTE_PRINT_MAX_SIDE,'print_max_pixels'=>QUOTE_PRINT_MAX_PIXELS,
+        'formats'=>[['PNG',['png'],true]]]];
     require 'app/views/pages/svg-trace.php';`;
   const template = execFileSync(process.env.PHP_BINARY || 'php', ['-n', '-r', render], {cwd:root, encoding:'utf8'});
   const start = `window.addEventListener('load', () => (${exercise})().then(out => out === false ? null : 'OK', e => e.stack).then(body => body && fetch('/result', {method:'POST', body})))`;

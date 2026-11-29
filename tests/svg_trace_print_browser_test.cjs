@@ -20,15 +20,19 @@ async function exercise() {
   const module = mode=>document.querySelector('.studio-modes [data-studio-mode="'+mode+'"]').click();
   module('print');
   check($('print-run').disabled,'Enhancement must require an original');
+  check($('ws').dataset.printMaxBytes===String(200*1024*1024),'Print must advertise the 200 MB limit');
+  module('points');
   const raster = document.createElement('canvas');
   raster.width = 120; raster.height = 60;
   raster.getContext('2d').fillRect(20,10,55,40);
   const files = new DataTransfer();
-  files.items.add(new File([await new Promise(resolve=>raster.toBlob(resolve))],'small.png',{type:'image/png'}));
+  files.items.add(new File([await new Promise(resolve=>raster.toBlob(resolve)),new ArrayBuffer(9*1024*1024)],'small.png',{type:'image/png'}));
   $('file').files = files.files;
   $('file').dispatchEvent(new Event('change',{bubbles:true}));
   await wait(()=>!$('print-run').disabled,'Original preview did not load');
-  check(!$('print-view').hidden && $('ed').hidden,'Print uploads should stay in Print Enhance');
+  check(!$('print-view').hidden && $('ed').hidden && document.querySelector('.trace-studio').dataset.studioMode==='print',
+    'Images above the tracing limit must open in Print Enhance');
+  check($('go').disabled,'Large print images must never start a trace upload');
   check($('print-original-size').textContent==='120 × 60 px','Wrong input size');
   set('print-scale','width');
   set('print-width','3000');

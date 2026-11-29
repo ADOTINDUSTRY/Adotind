@@ -10,6 +10,9 @@ from PIL import Image, ImageChops, ImageCms, ImageFilter, ImageOps, Unidentified
 
 MAX_SIDE = 8192
 MAX_PIXELS = 24_000_000
+MAX_SOURCE_SIDE = 16384
+MAX_SOURCE_PIXELS = 64_000_000
+Image.MAX_IMAGE_PIXELS = MAX_SOURCE_PIXELS
 
 
 class PrintError(Exception):
@@ -37,18 +40,28 @@ def clean_noise(rgb, alpha, strength):
     return Image.composite(rgb.filter(ImageFilter.MedianFilter(3)), rgb, mask)
 
 
-def read_source(path):
-    with Image.open(path, formats=("PNG", "JPEG", "WEBP")) as image:
-        if max(image.size) > 4096:
-            raise PrintError("The source image must be 4,096 pixels or less on its longest side.")
-        if getattr(image, "is_animated", False):
+def read_source(args):
+    with Image.open(args.source, formats=("PNG", "JPEG", "WEBP")) as original:
+        width, height = original.size
+        if max(width, height) > MAX_SOURCE_SIDE or width * height > MAX_SOURCE_PIXELS:
+            raise PrintError("The source image is limited to 16,384 pixels on its longest side and 64 megapixels.")
+        if getattr(original, "is_animated", False):
             raise PrintError("Choose a still image for printing.")
-        return ImageOps.exif_transpose(image)
+        rotated = original.getexif().get(274) in (5, 6, 7, 8)
+        source_size = (height, width) if rotated else (width, height)
+        size = target_size(*source_size, args.scale, args.print_width, args.ppi)
+        image = original
+        if size[0] < source_size[0]:
+            # Downsize large inputs before running the pixel filters.
+            bounds = size[::-1] if rotated else size
+            if image.mode in ("1", "P"):
+                image = image.convert("RGBA" if "transparency" in image.info else "RGB")
+            image.thumbnail(bounds, Image.Resampling.LANCZOS, reducing_gap=2.0)
+        return ImageOps.exif_transpose(image), size
 
 
 def enhance(args):
-    source = read_source(args.source)
-    size = target_size(*source.size, args.scale, args.print_width, args.ppi)
+    source, size = read_source(args)
     profile = source.info.get("icc_profile")
     srgb = ImageCms.ImageCmsProfile(ImageCms.createProfile("sRGB"))
     alpha = source.convert("RGBA").getchannel("A") if "A" in source.getbands() or "transparency" in source.info else None

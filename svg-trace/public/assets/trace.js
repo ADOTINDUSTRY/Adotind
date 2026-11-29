@@ -72,10 +72,13 @@
   const studio = ws.closest('.trace-studio');
   const studioModes = studio?.querySelectorAll('.studio-modes button');
   const studioExport = $('studio-export'), studioReset = $('studio-reset');
+  const printMaxBytes = Number(ws.dataset.printMaxBytes) || maxBytes;
   const extOf = (name) => (name.split('.').pop() || '').toLowerCase();
   const fmtSize = (n) => n >= 1073741824 ? +(n / 1073741824).toFixed(1) + ' GB' : +(n / 1048576).toFixed(1) + ' MB';
 
   let pendingFile = null;   // chosen but not uploaded yet
+  const needsPrint = file => !!(studio && maxBytes && file && file.size>maxBytes);
+  const traceLimitMessage = () => 'Trace accepts images up to ' + fmtSize(maxBytes) + '. Open a smaller image or return to Print.';
   let sourceFileId = null;  // uploaded original, reused for re-traces
   let busy = false;
   let activeUpload = null, artworkSession = 0;
@@ -116,6 +119,7 @@
     if (mode==='bitmap' && !editingBitmap()) bitmapTab.click();
     if (mode==='compare' && !inspecting()) ws.querySelector('[data-show="inspect"]').click();
     if (mode==='trace' && (editingBitmap() || inspecting())) ws.querySelector('[data-show="split"]').click();
+    if (mode!=='print' && needsPrint(pendingFile)) setStatus(traceLimitMessage(),'err');
     requestAnimationFrame(zoom.layout);
     saveSettings();
   }
@@ -150,7 +154,9 @@
   };
   const fmtBytes = (n) => n < 1024 ? n + ' B' : n < 1048576 ? (n / 1024).toFixed(1) + ' KB' : (n / 1048576).toFixed(2) + ' MB';
   const refreshGo = () => {
-    go.disabled = (busy && !preparingBitmap) || (!pendingFile && !sourceFileId);
+    const printOnly = needsPrint(pendingFile);
+    go.disabled = printOnly || (busy && !preparingBitmap) || (!pendingFile && !sourceFileId);
+    if (printOnly && aiTrace) aiTrace.disabled = true;
     if (reset) reset.disabled = !pendingFile && !log.children.length && !editingBitmap();
     if (studioReset) studioReset.disabled = reset.disabled;
   };
@@ -274,15 +280,17 @@
     if (!file) return;
     const ext = extOf(file.name);
     if (exts.length && !exts.includes(ext)) { setStatus('This file type is not supported. You can upload: ' + ws.dataset.labels + '.', 'err'); return; }
-    if (maxBytes && file.size > maxBytes) { setStatus('This file is too large (' + fmtSize(file.size) + '). The maximum is ' + fmtSize(maxBytes) + '.', 'err'); return; }
+    const uploadLimit = studio ? printMaxBytes : maxBytes;
+    if (uploadLimit && file.size > uploadLimit) { setStatus('This file is too large (' + fmtSize(file.size) + '). The maximum is ' + fmtSize(uploadLimit) + '.', 'err'); return; }
     if (studio && window.svgTraceEditorSnapshot?.()?.edits.length &&
         !confirm('Open a new image and discard the current point edits?')) { fileInput.value = ''; return; }
+    if (needsPrint(file)) setStudioMode('print');
     pendingFile = file; vectorData = null;
     detectedMode = '';
     release(bitmapUrl); bitmapUrl = ''; bitmapRevision = -1;
     imgBitmap?.removeAttribute('src');
     ws.querySelector('select[name="replace_from"]')?.replaceChildren(new Option('Keep original colours',''));
-    if (aiTrace) aiTrace.disabled = false;
+    if (aiTrace) aiTrace.disabled = needsPrint(file);
     revision++;
     sourceFileId = null;
     clearVector();
@@ -597,6 +605,7 @@
 
   // ---- convert ----
   const convert = async (intent = 'trace') => {
+    if (needsPrint(pendingFile)) { setStatus(traceLimitMessage(),'err'); return; }
     const bitmap = intent === 'bitmap';
     clearTimeout(autoTimer);
     if (busy) { again = bitmap ? 'bitmap' : 'trace'; return; }
@@ -920,6 +929,7 @@
         view.hidden = false; refreshGo();
       }
       restoreSettings(saved.settings);
+      if (needsPrint(pendingFile) && !saved.vector) setStudioMode('print');
       if (saved.vector?.text && pendingFile) {
         lastTraceRevision = revision;
         vectorData = saved.vector;

@@ -6,6 +6,10 @@ if (!$privateTrace) unset($presets['smart']);
 $maxBytes = (int)$page['upload']['max_bytes'];
 $maxSize = $maxBytes >= 1073741824 ? round($maxBytes / 1073741824, 1) . ' GB' : round($maxBytes / 1048576) . ' MB';
 $maxPx = number_format((int)$page['upload']['max_dimension_px']);
+$printMaxBytes = (int)($page['upload']['print_max_bytes'] ?? $maxBytes);
+$printMaxSide = (int)($page['upload']['print_max_side'] ?? $page['upload']['max_dimension_px']);
+$printMaxPixels = (int)($page['upload']['print_max_pixels'] ?? $printMaxSide ** 2);
+$printMaxSize = round($printMaxBytes / 1048576, 1) . ' MB';
 $formats = $page['upload']['formats'];
 $exts = [];
 $preview = [];
@@ -67,7 +71,7 @@ $slider = static function (string $name, array $s): void { ?>
     <button type="button" data-studio-mode="print"><span aria-hidden="true">▤</span>Print</button>
   </nav>
   <?php endif; ?>
-  <div class="wrap ws-grid" id="ws"<?= !empty($page['private_trace']) ? ' data-convert-url="/online-quote/svg-trace/convert"' : '' ?> data-presets="<?= StSecurity::e(json_encode($presetJson)) ?>" data-max-bytes="<?= $maxBytes ?>" data-exts="<?= StSecurity::e(json_encode($exts)) ?>" data-preview="<?= StSecurity::e(json_encode($preview)) ?>" data-labels="<?= StSecurity::e(implode(', ', $labels)) ?>">
+  <div class="wrap ws-grid" id="ws"<?= $privateTrace ? ' data-convert-url="/online-quote/svg-trace/convert"' : '' ?> data-presets="<?= StSecurity::e(json_encode($presetJson)) ?>" data-max-bytes="<?= $maxBytes ?>" data-print-max-bytes="<?= $printMaxBytes ?>" data-print-max-side="<?= $printMaxSide ?>" data-print-max-pixels="<?= $printMaxPixels ?>" data-exts="<?= StSecurity::e(json_encode($exts)) ?>" data-preview="<?= StSecurity::e(json_encode($preview)) ?>" data-labels="<?= StSecurity::e(implode(', ', $labels)) ?>">
     <aside class="ws-panel">
       <?php if ($privateTrace): ?>
       <h2 class="studio-inspector-title" id="studio-inspector-title">Trace settings</h2>
@@ -82,7 +86,8 @@ $slider = static function (string $name, array $s): void { ?>
         <input type="file" id="file" name="image" accept="<?= StSecurity::e(implode(',', array_map(static fn(string $e): string => '.' . $e, $exts))) ?>" hidden />
         <strong id="drop-label"><?= $privateTrace ? 'Drop a logo to trace or choose an image' : 'Drop an image here or click to choose' ?></strong>
         <span class="muted"><?= StSecurity::e(implode(', ', $labels)) ?></span>
-        <span class="muted">Up to <?= $maxSize ?> · <?= $maxPx ?> px</span>
+        <span class="muted trace-upload-limit">Up to <?= $maxSize ?> · <?= $maxPx ?> px</span>
+        <?php if ($privateTrace): ?><span class="muted print-upload-limit">Up to <?= $printMaxSize ?> · <?= number_format($printMaxSide) ?> px per side</span><?php endif; ?>
         <span class="progress" id="progress" hidden><span></span></span>
       </label>
       <?php if ($privateTrace): ?>
@@ -242,7 +247,8 @@ $slider = static function (string $name, array $s): void { ?>
           <h2>Open artwork</h2>
           <p>Drop an image here, or choose a file to start tracing.</p>
           <button class="btn btn-primary" type="button" data-studio-open>Choose image</button>
-          <small><?= StSecurity::e(implode(', ', $labels)) ?> · Up to <?= $maxSize ?></small>
+          <small class="trace-upload-limit"><?= StSecurity::e(implode(', ', $labels)) ?> · Up to <?= $maxSize ?> for tracing or <?= $printMaxSize ?> for Print</small>
+          <small class="print-upload-limit"><?= StSecurity::e(implode(', ', $labels)) ?> · Up to <?= $printMaxSize ?></small>
         </div>
       </div>
       <section class="print-view" id="print-view" aria-label="Original and enhanced images" hidden>

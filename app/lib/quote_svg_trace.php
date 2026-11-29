@@ -4,6 +4,9 @@ declare(strict_types=1);
 const QUOTE_TRACE_URL = '/online-quote/svg-trace';
 const QUOTE_TRACE_MAX_BYTES = 8 * 1024 * 1024;
 const QUOTE_TRACE_MAX_SIDE = 4096;
+const QUOTE_PRINT_MAX_BYTES = 200 * 1024 * 1024;
+const QUOTE_PRINT_MAX_SIDE = 16384;
+const QUOTE_PRINT_MAX_PIXELS = 64_000_000;
 
 function quote_svg_trace_root(): string
 {
@@ -105,6 +108,7 @@ function quote_svg_trace_dispatch(string $path): never
     require_once $root . '/app/lib/engine.php';
     $page = ['private_trace'=>true, 'presets'=>StEngine::PRESETS, 'upload'=>[
         'max_bytes'=>QUOTE_TRACE_MAX_BYTES, 'max_dimension_px'=>QUOTE_TRACE_MAX_SIDE,
+        'print_max_bytes'=>QUOTE_PRINT_MAX_BYTES, 'print_max_side'=>QUOTE_PRINT_MAX_SIDE, 'print_max_pixels'=>QUOTE_PRINT_MAX_PIXELS,
         'formats'=>[['PNG',['png'],true], ['JPEG',['jpg','jpeg'],true], ['WebP',['webp'],true]],
     ]];
     $csrf = csrf_token();
@@ -113,11 +117,14 @@ function quote_svg_trace_dispatch(string $path): never
     exit;
 }
 
-function quote_svg_trace_raster_upload(): array
+function quote_svg_trace_raster_upload(bool $printing = false): array
 {
+    $maxBytes = $printing ? QUOTE_PRINT_MAX_BYTES : QUOTE_TRACE_MAX_BYTES;
+    $maxSide = $printing ? QUOTE_PRINT_MAX_SIDE : QUOTE_TRACE_MAX_SIDE;
     $file = $_FILES['image'] ?? [];
-    if (in_array($file['error'] ?? null,[UPLOAD_ERR_INI_SIZE,UPLOAD_ERR_FORM_SIZE],true) || ($file['size'] ?? 0) > QUOTE_TRACE_MAX_BYTES) {
-        quote_svg_trace_json(413, ['error'=>'Choose an image up to 8 MB.']);
+    if (in_array($file['error'] ?? null,[UPLOAD_ERR_INI_SIZE,UPLOAD_ERR_FORM_SIZE],true) || ($file['size'] ?? 0) > $maxBytes ||
+        (!$file && (int)($_SERVER['CONTENT_LENGTH'] ?? 0) > $maxBytes + 1048576)) {
+        quote_svg_trace_json(413, ['error'=>'Choose an image up to ' . ($maxBytes / 1048576) . ' MB.']);
     }
     if (($file['error'] ?? null) !== UPLOAD_ERR_OK || !is_uploaded_file($file['tmp_name'])) {
         quote_svg_trace_json(422, ['error'=>'Choose a PNG, JPEG or WebP image.']);
@@ -127,8 +134,9 @@ function quote_svg_trace_raster_upload(): array
     if (!$size || !in_array($size[2], [IMAGETYPE_PNG, IMAGETYPE_JPEG, IMAGETYPE_WEBP], true)) {
         quote_svg_trace_json(422, ['error'=>'The uploaded image must be a valid PNG, JPEG or WebP.']);
     }
-    if (max($size[0], $size[1]) > QUOTE_TRACE_MAX_SIDE) {
-        quote_svg_trace_json(422, ['error'=>'Resize the longest edge of the source image to 4,096 pixels or less.']);
+    if (max($size[0], $size[1]) > $maxSide || ($printing && $size[0] * $size[1] > QUOTE_PRINT_MAX_PIXELS)) {
+        $limit = $printing ? '16,384 pixels on its longest side and 64 megapixels' : '4,096 pixels on its longest side';
+        quote_svg_trace_json(422, ['error'=>'The source image is limited to ' . $limit . '.']);
     }
     return [$source, $size];
 }
