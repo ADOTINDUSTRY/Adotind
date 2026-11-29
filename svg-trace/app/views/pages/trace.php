@@ -9,6 +9,7 @@ $maxPx = number_format((int)$page['upload']['max_dimension_px']);
 $printMaxBytes = (int)($page['upload']['print_max_bytes'] ?? $maxBytes);
 $printMaxSide = (int)($page['upload']['print_max_side'] ?? $page['upload']['max_dimension_px']);
 $printMaxPixels = (int)($page['upload']['print_max_pixels'] ?? $printMaxSide ** 2);
+$printPartBytes = (int)($page['upload']['print_part_bytes'] ?? 4194304);
 $printMaxSize = round($printMaxBytes / 1048576, 1) . ' MB';
 $formats = $page['upload']['formats'];
 $exts = [];
@@ -71,7 +72,7 @@ $slider = static function (string $name, array $s): void { ?>
     <button type="button" data-studio-mode="print"><span aria-hidden="true">▤</span>Print</button>
   </nav>
   <?php endif; ?>
-  <div class="wrap ws-grid" id="ws"<?= $privateTrace ? ' data-convert-url="/online-quote/svg-trace/convert"' : '' ?> data-presets="<?= StSecurity::e(json_encode($presetJson)) ?>" data-max-bytes="<?= $maxBytes ?>" data-print-max-bytes="<?= $printMaxBytes ?>" data-print-max-side="<?= $printMaxSide ?>" data-print-max-pixels="<?= $printMaxPixels ?>" data-exts="<?= StSecurity::e(json_encode($exts)) ?>" data-preview="<?= StSecurity::e(json_encode($preview)) ?>" data-labels="<?= StSecurity::e(implode(', ', $labels)) ?>">
+  <div class="wrap ws-grid" id="ws"<?= $privateTrace ? ' data-convert-url="/online-quote/svg-trace/convert"' : '' ?> data-presets="<?= StSecurity::e(json_encode($presetJson)) ?>" data-max-bytes="<?= $maxBytes ?>" data-print-max-bytes="<?= $printMaxBytes ?>" data-print-max-side="<?= $printMaxSide ?>" data-print-max-pixels="<?= $printMaxPixels ?>" data-print-part-bytes="<?= $printPartBytes ?>" data-exts="<?= StSecurity::e(json_encode($exts)) ?>" data-preview="<?= StSecurity::e(json_encode($preview)) ?>" data-labels="<?= StSecurity::e(implode(', ', $labels)) ?>">
     <aside class="ws-panel">
       <?php if ($privateTrace): ?>
       <h2 class="studio-inspector-title" id="studio-inspector-title">Trace settings</h2>

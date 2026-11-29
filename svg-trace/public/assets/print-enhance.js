@@ -8,6 +8,9 @@
   const run = $('print-run'), download = $('print-download'), progress = $('print-progress'), status = $('print-status');
   const panes = [...view.querySelectorAll('.print-image-pane')], zoomButtons = [...view.querySelectorAll('[data-print-zoom]')];
   const sourceSideLimit = Number(ws.dataset.printMaxSide), sourcePixelLimit = Number(ws.dataset.printMaxPixels);
+  const partBytes = Number(ws.dataset.printPartBytes) || 4194304;
+  const endpoint = ws.dataset.convertUrl.replace(/\/convert$/,'/enhance');
+  const csrf = document.querySelector('meta[name="csrf-token"]').content;
   let source = null, request = null, resultUrl = '', zoom = 'fit';
 
   function message(text, error = false) {
@@ -109,36 +112,77 @@
       if (source===image) message('This image could not be opened. Try another PNG, JPEG, or WebP.',true);
     }
   });
-  function sendImage(body,signal) {
+  function sendPrint(url,body,signal,headers,onUpload,onUploaded) {
     return new Promise((resolve,reject)=>{
+      if (signal.aborted) { reject(Error('Upload cancelled.')); return; }
       const xhr = new XMLHttpRequest();
-      xhr.open('POST',ws.dataset.convertUrl.replace(/\/convert$/,'/enhance'));
+      xhr.open('POST',url);
       xhr.responseType = 'blob';
-      xhr.timeout = 300000;
-      xhr.setRequestHeader('X-CSRF-Token',document.querySelector('meta[name="csrf-token"]').content);
-      xhr.upload.onprogress = event=>{
-        if (signal.aborted || !event.lengthComputable) return;
-        progress.max = event.total;
-        progress.value = event.loaded;
-        message('Uploading image… '+Math.round(100*event.loaded/event.total)+'%');
-      };
-      xhr.upload.onload = ()=>{
-        if (signal.aborted) return;
-        progress.removeAttribute('value');
-        message('Enhancing and resizing the image…');
-      };
+      xhr.timeout = 75000;
+      xhr.setRequestHeader('X-CSRF-Token',csrf);
+      for (const [name,value] of Object.entries(headers)) xhr.setRequestHeader(name,value);
+      if (onUpload) xhr.upload.onprogress = event=>{ if (!signal.aborted && event.lengthComputable) onUpload(event); };
+      if (onUploaded) xhr.upload.onload = ()=>{ if (!signal.aborted) onUploaded(); };
+      const fail = (message,retryable)=>reject(Object.assign(Error(message),{retryable}));
       xhr.onload = async ()=>{
         if (xhr.status>=200 && xhr.status<300) { resolve(xhr.response); return; }
         let error = 'The server could not enhance this image ('+xhr.status+'). Try again.';
         try { error = JSON.parse(await xhr.response.text()).error || error; } catch (_) { /* Web server response. */ }
-        reject(Error(error));
+        fail(error,xhr.status>=500);
       };
-      xhr.onerror = ()=>reject(Error('The connection stopped during the upload or processing. Try again.'));
-      xhr.ontimeout = ()=>reject(Error('The upload or processing timed out. Try again.'));
-      xhr.onabort = ()=>reject(Error('Upload cancelled.'));
-      signal.addEventListener('abort',()=>xhr.abort(),{once:true});
+      xhr.onerror = ()=>fail('The connection stopped during the upload or processing. Try again.',true);
+      xhr.ontimeout = ()=>fail('The upload or processing timed out. Try again.',true);
+      xhr.onabort = ()=>fail('Upload cancelled.',false);
+      const cancel = ()=>xhr.abort();
+      signal.addEventListener('abort',cancel,{once:true});
+      xhr.onloadend = ()=>signal.removeEventListener('abort',cancel);
       xhr.send(body);
     });
+  }
+  function uploadProgress(loaded,total) {
+    progress.max = total;
+    progress.value = loaded;
+    message('Uploading image… '+Math.floor(100*loaded/total)+'%');
+  }
+  function processing() {
+    progress.removeAttribute('value');
+    message('Enhancing and resizing the image…');
+  }
+  async function enhanceImage(input,body,signal) {
+    if (input.size<=1048576) {
+      body.append('image',input);
+      return sendPrint(endpoint,body,signal,{},event=>uploadProgress(event.loaded,event.total),processing);
+    }
+    const id = crypto.randomUUID().replaceAll('-','');
+    const partUrl = endpoint+'-part';
+    const headers = {'X-Print-Upload':id,'X-Print-Total':input.size};
+    try {
+      for (let offset=0;offset<input.size;offset+=partBytes) {
+        const end = Math.min(input.size,offset+partBytes);
+        const part = input.slice(offset,end,'application/octet-stream');
+        const partHeaders = {...headers,'X-Print-Offset':offset};
+        const report = event=>uploadProgress(offset+event.loaded,input.size);
+        for (let attempt=0; ;attempt++) {
+          try {
+            const reply = await sendPrint(partUrl,part,signal,partHeaders,report);
+            const {received} = JSON.parse(await reply.text());
+            if (received<end) throw Error('The server did not receive this part of the image.');
+            break;
+          } catch (error) {
+            if (!error.retryable || attempt>=2 || signal.aborted) throw error;
+            message('Retrying this part of the upload…');
+            await new Promise(resolve=>setTimeout(resolve,500));
+          }
+        }
+      }
+      body.append('upload_id',id);
+      body.append('upload_size',input.size);
+      processing();
+      return await sendPrint(endpoint,body,signal,{});
+    } catch (error) {
+      fetch(partUrl,{method:'POST',headers:{...headers,'X-CSRF-Token':csrf,'X-Print-Cancel':'1'},keepalive:true}).catch(()=>{});
+      throw error;
+    }
   }
   form.addEventListener('submit',async event=>{
     event.preventDefault();
@@ -147,7 +191,6 @@
     const controller = new AbortController();
     const output = format.value, input = source.file;
     const body = new FormData();
-    body.append('image',input);
     body.append('scale',scale.value);
     body.append('width_mm',width.value);
     body.append('ppi',target.density);
@@ -159,7 +202,7 @@
     setBusy(true);
     message('Uploading image…');
     try {
-      const blob = await sendImage(body,controller.signal);
+      const blob = await enhanceImage(input,body,controller.signal);
       if (request!==controller) return;
       if (blob?.type!=='image/'+output || !blob.size) throw Error('No print image was returned. Try again.');
       result.src = resultUrl = URL.createObjectURL(blob);

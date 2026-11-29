@@ -1,9 +1,76 @@
 <?php
 declare(strict_types=1);
 
+function quote_svg_trace_print_stage(mixed $id, mixed $bytes): array
+{
+    $total = filter_var($bytes,FILTER_VALIDATE_INT,['options'=>['min_range'=>1,'max_range'=>QUOTE_PRINT_MAX_BYTES]]);
+    if (!is_string($id) || !preg_match('/^[a-f0-9]{32}$/D',$id) || $total===false || session_id()==='') {
+        quote_svg_trace_json(422,['error'=>'Invalid print upload. Reopen the image and try again.']);
+    }
+    $folder = sys_get_temp_dir() . '/adot-print-incoming';
+    if (!is_dir($folder) && !@mkdir($folder,0700) && !is_dir($folder)) {
+        quote_svg_trace_json(503,['error'=>'Could not start the print upload.']);
+    }
+    $owner = hash('sha256',session_id());
+    return [$folder . '/' . $owner . '-' . $id . '-' . $total . '.part',$total,$folder,$owner];
+}
+
+function quote_svg_trace_print_part(): never
+{
+    [$path,$total,$folder,$owner] = quote_svg_trace_print_stage(
+        $_SERVER['HTTP_X_PRINT_UPLOAD'] ?? null,$_SERVER['HTTP_X_PRINT_TOTAL'] ?? null);
+    if (($_SERVER['HTTP_X_PRINT_CANCEL'] ?? '')==='1') {
+        $file = @fopen($path,'r+b');
+        if ($file) {
+            if (flock($file,LOCK_EX)) @unlink($path);
+            fclose($file);
+        }
+        quote_svg_trace_json(200,['received'=>0]);
+    }
+    $offset = filter_var($_SERVER['HTTP_X_PRINT_OFFSET'] ?? '',FILTER_VALIDATE_INT,['options'=>['min_range'=>0,'max_range'=>$total-1]]);
+    if ($offset===false || $offset % QUOTE_PRINT_PART_BYTES!==0) quote_svg_trace_json(422,['error'=>'Invalid print upload offset.']);
+    $length = min(QUOTE_PRINT_PART_BYTES,$total-$offset);
+    if (isset($_SERVER['CONTENT_LENGTH']) && (int)$_SERVER['CONTENT_LENGTH']!==$length) {
+        quote_svg_trace_json(422,['error'=>'This part of the print upload is incomplete.']);
+    }
+    if ($offset===0 && !is_file($path)) {
+        // Expire abandoned uploads and bound the active staging space for each session.
+        foreach (glob($folder . '/*.part') ?: [] as $candidate) {
+            if ((int)@filemtime($candidate) >= time()-1800) continue;
+            $old = @fopen($candidate,'r+b');
+            if (!$old) continue;
+            if (flock($old,LOCK_EX | LOCK_NB) && (int)(fstat($old)['mtime'] ?? 0) < time()-1800) @unlink($candidate);
+            fclose($old);
+        }
+        if (count(glob($folder . '/' . $owner . '-*.part') ?: [])>=3) {
+            quote_svg_trace_json(429,['error'=>'Too many print uploads are in progress. Finish or cancel another upload first.']);
+        }
+    }
+    $file = @fopen($path,$offset===0 ? 'c+b' : 'r+b');
+    if (!$file || !flock($file,LOCK_EX)) quote_svg_trace_json(409,['error'=>'This print upload has expired. Try again.']);
+    $received = fstat($file)['size'] ?? 0;
+    if ($received === $offset) {
+        $body = fopen('php://input','rb');
+        fseek($file,$offset);
+        $copied = stream_copy_to_stream($body,$file,$length+1);
+        fclose($body);
+        if ($copied!==$length) {
+            ftruncate($file,$offset);
+            fclose($file);
+            quote_svg_trace_json(422,['error'=>'This part of the print upload is incomplete.']);
+        }
+        fflush($file);
+        $received += $length;
+    } elseif ($received < $offset+$length) {
+        fclose($file);
+        quote_svg_trace_json(409,['error'=>'A part of the print upload is missing. Try again.']);
+    }
+    fclose($file);
+    quote_svg_trace_json(200,['received'=>$received]);
+}
+
 function quote_svg_trace_enhance(string $root): never
 {
-    [$source] = quote_svg_trace_raster_upload(true);
     $scale = $_POST['scale'] ?? '';
     $format = $_POST['format'] ?? '';
     $integer = static fn (string $key, int $min, int $max): int|false =>
@@ -28,10 +95,23 @@ function quote_svg_trace_enhance(string $root): never
     if (!mkdir($dir,0700)) quote_svg_trace_json(503,['error'=>'Print enhancement could not start.']);
     $output = $dir . '/image.' . $format;
     $errors = $dir . '/errors';
-    register_shutdown_function(static function () use ($output,$errors,$dir): void {
-        foreach ([$output,$errors] as $file) if (is_file($file)) unlink($file);
+    $staged = $dir . '/source';
+    register_shutdown_function(static function () use ($output,$errors,$staged,$dir): void {
+        foreach ([$output,$errors,$staged] as $file) if (is_file($file)) unlink($file);
         rmdir($dir);
     });
+    if (isset($_POST['upload_id'])) {
+        [$path,$total] = quote_svg_trace_print_stage($_POST['upload_id'],$_POST['upload_size'] ?? null);
+        $file = @fopen($path,'r+b');
+        if (!$file || !flock($file,LOCK_EX)) quote_svg_trace_json(409,['error'=>'This print upload has expired. Try again.']);
+        $complete = (fstat($file)['size'] ?? 0)===$total && rename($path,$staged);
+        fclose($file);
+        if (!$complete) quote_svg_trace_json(409,['error'=>'The print upload did not finish. Try again.']);
+        $source = $staged;
+        quote_svg_trace_raster_size($source,true);
+    } else {
+        [$source] = quote_svg_trace_raster_upload(true);
+    }
     $null = PHP_OS_FAMILY === 'Windows' ? 'NUL' : '/dev/null';
     $command = [$python,$root . '/app/lib/print_enhance.py',$source,$output,$scale,(string)$width,
         (string)$ppi,(string)$cleanup,(string)$sharpen,$format];

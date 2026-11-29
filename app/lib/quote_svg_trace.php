@@ -7,6 +7,7 @@ const QUOTE_TRACE_MAX_SIDE = 4096;
 const QUOTE_PRINT_MAX_BYTES = 200 * 1024 * 1024;
 const QUOTE_PRINT_MAX_SIDE = 16384;
 const QUOTE_PRINT_MAX_PIXELS = 64_000_000;
+const QUOTE_PRINT_PART_BYTES = 4 * 1024 * 1024;
 
 function quote_svg_trace_root(): string
 {
@@ -62,14 +63,15 @@ function quote_svg_trace_dispatch(string $path): never
     $convert = $path === QUOTE_TRACE_URL . '/convert';
     $ai = $path === QUOTE_TRACE_URL . '/ai';
     $enhance = $path === QUOTE_TRACE_URL . '/enhance';
+    $enhancePart = $path === QUOTE_TRACE_URL . '/enhance-part';
     if (!online_quote_unlocked()) {
-        if ($convert || $ai || $enhance) quote_svg_trace_json(403, ['error'=>'Open Online Quote and enter the testing PIN to use SVG Trace.']);
+        if ($convert || $ai || $enhance || $enhancePart) quote_svg_trace_json(403, ['error'=>'Open Online Quote and enter the testing PIN to use SVG Trace.']);
         redirect('/online-quote?project=svgtrace', 303);
     }
     if (!isset(quote_project_catalog()['svgtrace'])) quote_svg_trace_json(404, ['error'=>'SVG Trace is unavailable.']);
     $root = quote_svg_trace_root();
     $method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
-    if ($convert || $ai || $enhance) {
+    if ($convert || $ai || $enhance || $enhancePart) {
         if ($method !== 'POST') {
             header('Allow: POST');
             quote_svg_trace_json(405, ['error'=>'Use a logo upload to trace.']);
@@ -80,8 +82,9 @@ function quote_svg_trace_dispatch(string $path): never
             svg_trace_ai_handle();
         }
         session_write_close();
-        if ($enhance) {
+        if ($enhance || $enhancePart) {
             require_once __DIR__ . '/svg_trace_print.php';
+            if ($enhancePart) quote_svg_trace_print_part();
             quote_svg_trace_enhance($root);
         }
         require_once $root . '/app/lib/conversion.php';
@@ -109,6 +112,7 @@ function quote_svg_trace_dispatch(string $path): never
     $page = ['private_trace'=>true, 'presets'=>StEngine::PRESETS, 'upload'=>[
         'max_bytes'=>QUOTE_TRACE_MAX_BYTES, 'max_dimension_px'=>QUOTE_TRACE_MAX_SIDE,
         'print_max_bytes'=>QUOTE_PRINT_MAX_BYTES, 'print_max_side'=>QUOTE_PRINT_MAX_SIDE, 'print_max_pixels'=>QUOTE_PRINT_MAX_PIXELS,
+        'print_part_bytes'=>QUOTE_PRINT_PART_BYTES,
         'formats'=>[['PNG',['png'],true], ['JPEG',['jpg','jpeg'],true], ['WebP',['webp'],true]],
     ]];
     $csrf = csrf_token();
@@ -120,7 +124,6 @@ function quote_svg_trace_dispatch(string $path): never
 function quote_svg_trace_raster_upload(bool $printing = false): array
 {
     $maxBytes = $printing ? QUOTE_PRINT_MAX_BYTES : QUOTE_TRACE_MAX_BYTES;
-    $maxSide = $printing ? QUOTE_PRINT_MAX_SIDE : QUOTE_TRACE_MAX_SIDE;
     $file = $_FILES['image'] ?? [];
     if (in_array($file['error'] ?? null,[UPLOAD_ERR_INI_SIZE,UPLOAD_ERR_FORM_SIZE],true) || ($file['size'] ?? 0) > $maxBytes ||
         (!$file && (int)($_SERVER['CONTENT_LENGTH'] ?? 0) > $maxBytes + 1048576)) {
@@ -130,15 +133,21 @@ function quote_svg_trace_raster_upload(bool $printing = false): array
         quote_svg_trace_json(422, ['error'=>'Choose a PNG, JPEG or WebP image.']);
     }
     $source = $file['tmp_name'];
+    return [$source, quote_svg_trace_raster_size($source,$printing)];
+}
+
+function quote_svg_trace_raster_size(string $source, bool $printing): array
+{
     $size = @getimagesize($source);
     if (!$size || !in_array($size[2], [IMAGETYPE_PNG, IMAGETYPE_JPEG, IMAGETYPE_WEBP], true)) {
         quote_svg_trace_json(422, ['error'=>'The uploaded image must be a valid PNG, JPEG or WebP.']);
     }
+    $maxSide = $printing ? QUOTE_PRINT_MAX_SIDE : QUOTE_TRACE_MAX_SIDE;
     if (max($size[0], $size[1]) > $maxSide || ($printing && $size[0] * $size[1] > QUOTE_PRINT_MAX_PIXELS)) {
         $limit = $printing ? '16,384 pixels on its longest side and 64 megapixels' : '4,096 pixels on its longest side';
         quote_svg_trace_json(422, ['error'=>'The source image is limited to ' . $limit . '.']);
     }
-    return [$source, $size];
+    return $size;
 }
 
 function quote_svg_trace_upload(): never

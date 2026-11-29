@@ -74,13 +74,28 @@ header.writeUInt32BE(240,0); header.writeUInt32BE(120,4); header[8] = 8;
 const output = Buffer.concat([Buffer.from('89504e470d0a1a0a','hex'),chunk('IHDR',header),
   chunk('IDAT',deflateSync(Buffer.alloc(241*120))),chunk('IEND',Buffer.alloc(0))]);
 
-let requests = 0;
+let requests = 0, parts = 0, bytes = 0, uploadId, totalBytes;
 runTraceBrowser(exercise,async (req,body)=>{
-  assert.equal(req.url,'/online-quote/svg-trace/enhance');
   assert.equal(req.headers['x-csrf-token'],'test-token');
+  if (req.url==='/online-quote/svg-trace/enhance-part') {
+    assert.equal(req.headers['content-type'],'application/octet-stream');
+    uploadId ??= req.headers['x-print-upload'];
+    totalBytes ??= +req.headers['x-print-total'];
+    assert.match(uploadId,/^[a-f0-9]{32}$/);
+    assert.equal(req.headers['x-print-upload'],uploadId);
+    assert.equal(+req.headers['x-print-offset'],bytes);
+    assert.equal(body.length,Math.min(4*1024*1024,totalBytes-bytes));
+    if (parts++===0) return new Response('{"error":"Try again"}',{status:502});
+    bytes += body.length;
+    return {received:bytes};
+  }
+  assert.equal(req.url,'/online-quote/svg-trace/enhance');
   requests++;
   const form = await new Response(body,{headers:{'Content-Type':req.headers['content-type']}}).formData();
-  assert.equal(form.get('image').name,'small.png');
+  assert.equal(form.get('image'),null);
+  assert.equal(form.get('upload_id'),uploadId);
+  assert.equal(+form.get('upload_size'),bytes);
+  assert.equal(bytes,totalBytes);
   assert.equal(form.get('width_mm'),'25.4');
   assert.equal(form.get('ppi'),'240');
   assert.equal(form.get('format'),'png');
@@ -88,5 +103,6 @@ runTraceBrowser(exercise,async (req,body)=>{
   return new Response(output,{headers:{'Content-Type':'image/png'}});
 }).then(()=>{
   assert.equal(requests,1);
+  assert.equal(parts,4,'The 9 MB image must be sent in three parts plus one retry');
   console.log('Print module, limits, print size, paired zoom and raster download passed.');
 }).catch(error=>{ console.error(error); process.exitCode = 1; });
