@@ -217,7 +217,9 @@ $knownProjects = require __DIR__ . '/../../data/quote-projects.php';
             <input type="file" name="vector_file" accept=".dxf,.pdf,application/pdf" aria-describedby="quote-file-help" required data-tracking-control="dxf-upload" />
           </label>
           <p id="quote-file-help">Upload one part, up to 50 MB. For Aspire, export a 2D DXF or a single-page vector PDF at actual size. Convert text to curves before exporting.</p>
-          <label data-dxf-unit-label hidden>Units used in your DXF <select data-dxf-unit><option value="">Choose drawing units</option><option value="4">Millimetres</option><option value="1">Inches</option><option value="5">Centimetres</option><option value="6">Metres</option></select></label>
+          <label data-dxf-unit-label hidden>Drawing units <select data-dxf-unit aria-describedby="quote-dxf-unit-help"><option value="4">Millimetres (mm)</option><option value="1">Inches</option><option value="5">Centimetres</option><option value="6">Metres</option></select>
+            <small id="quote-dxf-unit-help">This DXF has no units set. Millimetres are selected by default.</small>
+          </label>
           <p data-cutting-measure-status role="status" aria-live="polite"></p>
           <div class="quote-file-preview" hidden aria-live="polite" data-tracking-section="drawing-preview">
             <div class="quote-preview-image" hidden>

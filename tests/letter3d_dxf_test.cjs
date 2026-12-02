@@ -9,7 +9,14 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),os=require('nod
  assert.match(dxf,/\r\n0\r\nEOF\r\n$/,'Complete DXF terminator and CRLF pairs');
  assert.ok(result.instructions.some(s=>s.includes('1.2 mm')&&s.includes('depth')));assert.ok(result.instructions.some(s=>s.includes('mirror')));assert.ok(result.instructions.some(s=>s.includes('Vectors only')));
  assert.match(dxf,/\r\nAC1009\r\n/);assert.equal((dxf.match(/\r\nSEQEND\r\n/g)||[]).length,4);assert.doesNotMatch(dxf,/LWPOLYLINE/);
- assert.deepEqual(normalizeDxf(dxf),{needsUnits:true});const normalized=normalizeDxf(dxf,'4').dxf;
+ const {dxf:normalized,unitsWereUnspecified}=normalizeDxf(dxf);
+ assert.equal(unitsWereUnspecified,true);
+ const unitHeader=/\n9\n\$INSUNITS\n70\n(\d+)\n/;
+ const unitless=normalized.replace(unitHeader,'\n9\n$INSUNITS\n70\n0\n');
+ assert.deepEqual(normalizeDxf(unitless),{dxf:normalized,unitsWereUnspecified:true});
+ const inches=normalizeDxf(dxf,'1').dxf;
+ assert.equal(inches.match(unitHeader)[1],'1');
+ assert.deepEqual(normalizeDxf(inches,'4'),{dxf:inches,unitsWereUnspecified:false});
  const pdf=buildLetter3dDxf(fixture,'pdf').pdf;assert.ok(pdf.startsWith('%PDF-'));assert.equal((pdf.match(/h S/g)||[]).length,4);
  for (const option of ['pdf-face','pdf-groove']){const separate=buildLetter3dDxf(fixture,option).pdf;assert.equal((separate.match(/h S/g)||[]).length,2);assert.equal(separate.match(/MediaBox \[[^\]]+\]/)[0],pdf.match(/MediaBox \[[^\]]+\]/)[0]);}
  const rows=normalized.replace(/\r?\n/g,'\r\n').trimEnd().split(/\r\n/);assert.equal(rows.length%2,0,'Every DXF code must have a value');const pairs=[];for(let i=0;i<rows.length;i+=2)pairs.push([Number(rows[i]),rows[i+1]]);

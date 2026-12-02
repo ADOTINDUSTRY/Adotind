@@ -27,7 +27,7 @@
   const heightInput = form.elements.part_height_mm;
   const measureStatus = document.querySelector('[data-cutting-measure-status]');
   const vendorUrl = new URL('quote-vendor/preview.js?v=3', document.currentScript.src).href;
-  const importUrl = new URL('cutting-import.js', document.currentScript.src).href;
+  const importUrl = new URL('cutting-import.js?v=2', document.currentScript.src).href;
   const pdfUrl = new URL('cutting-pdf.js?v=4', document.currentScript.src).href;
   const unitLabel=form.querySelector('[data-dxf-unit-label]');
   const units=form.querySelector('[data-dxf-unit]');
@@ -160,7 +160,7 @@
 
   input.addEventListener('change', () => {
     original=input.files[0];
-    units.value='';
+    units.value='4';
     unitLabel.hidden=true;
     prepare();
   });
@@ -215,11 +215,7 @@
         const {normalizeDxf}=await import(importUrl);
         const result=normalizeDxf(await file.text(),units.value);
         if(current!==selection)return;
-        if(result.needsUnits){
-          unitLabel.hidden=false;
-          message.textContent='This DXF has no drawing units. Choose the units you used in Aspire or CAD.';
-          importStatus(message.textContent);return;
-        }
+        unitLabel.hidden = !result.unitsWereUnspecified;
         dxf=result.dxf;
       } else throw new Error('Choose a DXF drawing or a single-page vector PDF.');
       if(current!==selection)return;

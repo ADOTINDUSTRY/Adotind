@@ -1,6 +1,6 @@
 // Normalize flat, classic Aspire polylines for the existing server geometry validator.
-// Keep arc bulges and drawing units so previews, dimensions and quotes agree.
-export function normalizeDxf(source, selectedUnit = '') {
+// Keep arc bulges and declared units so previews, dimensions and quotes agree.
+export function normalizeDxf(source, selectedUnit = '4') {
   const text = source.replace(/^\uFEFF/, '').replace(/\r\n?/g,'\n');
   if (!/^\s*0\s*\nSECTION\s*$/im.test(text) || /\x00/.test(text)) throw new Error('Choose an ASCII DXF or export your drawing as a vector PDF.');
   const header = /(^[ \t]*0[ \t]*\nSECTION[ \t]*\n[ \t]*2[ \t]*\nHEADER[ \t]*\n)([\s\S]*?)(?=^[ \t]*0[ \t]*\nENDSEC)/im;
@@ -8,11 +8,11 @@ export function normalizeDxf(source, selectedUnit = '') {
   if (!fields) throw new Error('This DXF is missing its drawing header.');
   const units = /(^[ \t]*9[ \t]*\n\$INSUNITS[ \t]*\n[ \t]*70[ \t]*\n)[ \t]*(\d+)[ \t]*$/im;
   const declared = units.exec(fields[2]);
-  const needsUnits = !declared || Number(declared[2]) === 0;
-  if (needsUnits && !['4','1','5','6'].includes(selectedUnit)) return {needsUnits:true};
-  let result = needsUnits ? text.replace(header, (_,prefix,body) => prefix + (declared ?
-    body.replace(units, (_, field) => field+selectedUnit) : body+'9\n$INSUNITS\n70\n'+selectedUnit+'\n')) : text;
-  if (!/^[ \t]*0[ \t]*\nPOLYLINE[ \t]*$/im.test(result)) return {dxf:result};
+  const unitsWereUnspecified = !declared || Number(declared[2]) === 0;
+  const assumedUnit = ['4','1','5','6'].includes(selectedUnit) ? selectedUnit : '4';
+  let result = unitsWereUnspecified ? text.replace(header, (_,prefix,body) => prefix + (declared ?
+    body.replace(units, (_, field) => field+assumedUnit) : body+'9\n$INSUNITS\n70\n'+assumedUnit+'\n')) : text;
+  if (!/^[ \t]*0[ \t]*\nPOLYLINE[ \t]*$/im.test(result)) return {dxf:result, unitsWereUnspecified};
   const section = /(^[ \t]*0[ \t]*\nSECTION[ \t]*\n[ \t]*2[ \t]*\nENTITIES[ \t]*\n)([\s\S]*?)(?=^[ \t]*0[ \t]*\nENDSEC)/im;
   result = result.replace(section, (_,prefix,entities) => {
     const lines=entities.trimEnd().split('\n'), records=[];
@@ -50,5 +50,5 @@ export function normalizeDxf(source, selectedUnit = '') {
   });
   // This internal geometry copy now uses the lightweight entity dialect.
   result=result.replace(/(^[ \t]*9[ \t]*\n\$ACADVER[ \t]*\n[ \t]*1[ \t]*\n)AC1009/im,(_,field)=>field+'AC1015');
-  return {dxf:result};
+  return {dxf:result, unitsWereUnspecified};
 }
