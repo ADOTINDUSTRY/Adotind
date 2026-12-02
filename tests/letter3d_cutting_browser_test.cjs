@@ -15,6 +15,25 @@ const fixture=`<!doctype html><html><head><meta name="viewport" content="width=d
 <div data-letter-line="0"><input data-letter-line-text value="O"><select data-letter-line-font><option value="sans">Sans</option></select><input type="color" data-letter-line-colour value="#ffffff"><input type="color" data-letter-line-side-colour value="#777777"><input data-letter-line-x value="0"><input data-letter-line-y value="0"><input data-letter-line-rotation value="0"><button data-letter-remove-line>Remove</button></div>
 <p data-letter-limits></p><span data-letter-price></span><span data-letter-tax></span><button data-letter-send disabled>Send</button><span data-letter-status></span><input data-letter-name><input data-letter-email><input data-letter-phone>
 </section></div><script>window.exported=null;window.downloadName='';const create=URL.createObjectURL.bind(URL);URL.createObjectURL=blob=>{window.exported=blob;return create(blob)};HTMLAnchorElement.prototype.click=function(){window.downloadName=this.download}</script><script defer src="/public/assets/js/letter3d-editor.js"></script></body></html>`;
+function layeredPdf() {
+ const content='/OC /Visible BDC\n72 72 144 72 re\n108 90 36 18 re\nf*\nEMC\n' +
+   '/OC /Hidden BDC\n/Span BMC\n10 10 350 280 re S\nEMC\nEMC\n';
+ const objects=[
+   '<< /Type /Catalog /Pages 2 0 R /OCProperties << /OCGs [5 0 R 6 0 R] /D << /Order [5 0 R 6 0 R] /BaseState /ON /OFF [6 0 R] >> >> >>',
+   '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+   '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 400 300] /Resources << /Properties << /Visible 5 0 R /Hidden 6 0 R >> >> /Contents 4 0 R >>',
+   `<< /Length ${content.length} >>\nstream\n${content}endstream`,
+   '<< /Type /OCG /Name (Letter outlines) >>',
+   '<< /Type /OCG /Name (Hidden reference) >>',
+ ];
+ let pdf='%PDF-1.5\n';
+ const offsets=objects.map((obj,i)=>{
+   const offset=pdf.length;
+   pdf+=`${i+1} 0 obj\n${obj}\nendobj\n`;
+   return `${String(offset).padStart(10,'0')} 00000 n \n`;
+ });
+ return pdf+`xref\n0 7\n0000000000 65535 f \n${offsets.join('')}trailer\n<< /Size 7 /Root 1 0 R >>\nstartxref\n${pdf.length}\n%%EOF\n`;
+}
 let revision=1,offset=1,estimatePayloads=[],fetchCount=0;
 const server=http.createServer((req,res)=>{
  const pathname=new URL(req.url,'http://localhost').pathname;
@@ -48,6 +67,12 @@ server.listen(0,'127.0.0.1',async()=>{try{
  for(const code of ['10','20']){const source=coords(first.text,code),pdf=coords(roundtrip,code);assert.equal(pdf.length,source.length);assert.ok(source.every((v,i)=>Math.abs(pdf[i]-v)<.002),'PDF import reproduces each vertex in millimetres');}
  const aspireDxf=await evalJs(`(async()=>{const r=await fetch('/tests/fixtures/aspire10-letter-a.pdf');const {pdfCuttingDxf}=await import('/public/assets/js/cutting-pdf.js');return pdfCuttingDxf(new Uint8Array(await r.arrayBuffer()));})()`);
  for(const [code,expected] of [['10',151.657],['20',178.633]]){const vertices=coords(aspireDxf,code);assert.ok(Math.abs(Math.max(...vertices)-Math.min(...vertices)-expected)<.01,'Aspire PDF preserves the authored size');}
+ const layeredDxf=await evalJs(`(async()=>{const {pdfCuttingDxf}=await import('/public/assets/js/cutting-pdf.js');return pdfCuttingDxf(new TextEncoder().encode(${JSON.stringify(layeredPdf())}));})()`);
+ assert.equal((layeredDxf.match(/\nLWPOLYLINE\n/g) || []).length,2,'Visible even-odd fill exports both the outline and hole, excluding hidden paths');
+ for (const [code, expected] of [['10',50.8],['20',25.4]]) {
+   const vertices=coords(layeredDxf,code);
+   assert.ok(Math.abs(Math.max(...vertices)-Math.min(...vertices)-expected)<.002,'Hidden artwork must not affect cutting bounds');
+ }
  await evalJs(`document.querySelector('[data-letter-export-format]').value='dxf'`);
  await evalJs(`(async()=>{window.exported=null;await fetch('/__change',{method:'POST'});document.querySelector('[data-letter-export-dxf]').click()})()`);await waitFor(`document.querySelector('[data-letter-cutting-dimensions]').textContent.includes('Groove reference: 2 mm') && !document.querySelector('[data-letter-export-dxf]').disabled`,'recomputed revised construction');assert.equal(await evalJs('window.exported'),null,'Changed settings must not export the stale DXF');
  view=await evalJs(`(()=>{let p=document.querySelector('[data-letter-cutting-svg]').querySelectorAll('path');return {face:p[0].getBBox().x,groove:p[1].getBBox().x,hidden:document.querySelector('[data-letter-cutting-svg]').hasAttribute('hidden')}})()`);assert.equal(view.hidden,false);assert.ok(Math.abs((view.groove-view.face)-2)<.03,'The 2 mm reference offset must remain fixed for this method');

@@ -19,6 +19,7 @@ export async function pdfCuttingDxf(bytes) {
     const page=await doc.getPage(1);
     if((await page.getAnnotations()).length) fail();
     const list=await page.getOperatorList();
+    const layers=await doc.getOptionalContentConfig({intent:'display'});
     const view=page.getViewport({scale:25.4/72,dontFlip:true});
     // Aspire 10's ODA exporter rounds the page box to whole PDF points
     // but retains finer coordinates for the vectors and its explicit job clip.
@@ -27,6 +28,7 @@ export async function pdfCuttingDxf(bytes) {
     const margin=roundedPage ? .5*25.4/72*(page.userUnit||1) : 0;
     let state={matrix:new DOMMatrix(view.transform), layer:'PDF_OUTLINE',clip:[-margin,-margin,view.width+margin,view.height+margin]};
     const stack=[], contours=[], names=new Map(Object.entries(OPS).map(([k,v])=>[v,k]));
+    const visibility=[true];
     let pending=[], path=null, pen=null, count=0, clipNext=false;
     const point=(x,y)=>state.matrix.transformPoint({x,y});
     function append(p){
@@ -66,7 +68,7 @@ export async function pdfCuttingDxf(bytes) {
       state.clip=[Math.max(l,Math.min(...pts.map(p=>p.x))),Math.max(b,Math.min(...pts.map(p=>p.y))),Math.min(r,Math.max(...pts.map(p=>p.x))),Math.min(t,Math.max(...pts.map(p=>p.y)))];
     }
     function finish(paint,fill){
-      if(paint)for(const p of pending){
+      if(paint && visibility.at(-1))for(const p of pending){
         if(p.points.length<2) continue;
         const [l,b,r,t]=state.clip;
         if(p.points.some(q=>q.x<l-.002||q.y<b-.002||q.x>r+.002||q.y>t+.002))fail();
@@ -116,12 +118,22 @@ export async function pdfCuttingDxf(bytes) {
           break;
         case 'setLineWidth':case 'setLineCap':case 'setLineJoin':case 'setMiterLimit':case 'setFlatness':
         case 'setRenderingIntent':case 'setFillRGBColor':case 'setFillGray':case 'setStrokeGray':case 'setFillCMYKColor':case 'setStrokeCMYKColor':break;
-        case 'beginMarkedContent':case 'endMarkedContent':break;
-        case 'beginMarkedContentProps':if(args[0]==='OC')fail();break;
+        case 'beginMarkedContent':
+          visibility.push(visibility.at(-1));break;
+        case 'beginMarkedContentProps': {
+          const [tag, layer]=args;
+          if (tag!=='OC') { visibility.push(visibility.at(-1)); break; }
+          if (layer?.type!=='OCG' || !layers.getGroup(layer.id)) fail();
+          visibility.push(visibility.at(-1) && layers.isVisible(layer));
+          break;
+        }
+        case 'endMarkedContent':
+          if(visibility.length===1)fail();
+          visibility.pop();break;
         default:fail();
       }
     }
-    if(!contours.length || pending.length || clipNext || stack.length)fail();
+    if(!contours.length || pending.length || clipNext || stack.length || visibility.length!==1)fail();
     const out=[0,'SECTION',2,'HEADER',9,'$ACADVER',1,'AC1015',9,'$INSUNITS',70,4,0,'ENDSEC',0,'SECTION',2,'ENTITIES'];
     for(const p of contours){
       out.push(0,'LWPOLYLINE',100,'AcDbEntity',8,p.layer,100,'AcDbPolyline',90,p.points.length,70,p.closed?1:0);
