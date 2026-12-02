@@ -5,6 +5,7 @@
 
   const imageBox = preview.querySelector('.quote-preview-image');
   const renderBox = imageBox.querySelector('.quote-preview-render');
+  const pdfControls = imageBox.querySelector('.quote-pdf-controls');
   const measurements = imageBox.querySelector('.quote-preview-measurements');
   const previewWidth = measurements.querySelector('.quote-preview-width');
   const previewHeight = measurements.querySelector('.quote-preview-height');
@@ -27,14 +28,17 @@
   const measureStatus = document.querySelector('[data-cutting-measure-status]');
   const vendorUrl = new URL('quote-vendor/preview.js?v=3', document.currentScript.src).href;
   const importUrl = new URL('cutting-import.js', document.currentScript.src).href;
-  const pdfUrl = new URL('cutting-pdf.js?v=2', document.currentScript.src).href;
+  const pdfUrl = new URL('cutting-pdf.js?v=3', document.currentScript.src).href;
   const unitLabel=form.querySelector('[data-dxf-unit-label]');
   const units=form.querySelector('[data-dxf-unit]');
   let original=null;
+  let cuttingFile = null;
   function importStatus(reason) { input.dataset.importError=reason; input.setCustomValidity(reason); }
   let dispose = null;
   let selection = 0;
   let measureAbort = null;
+  let pdfAbort = null;
+  const format = new Intl.NumberFormat(undefined, {maximumFractionDigits: 2});
   const edits = new Map([[widthInput, 0], [heightInput, 0]]);
   // Remember whether a value came from the last automatic measurement. Never
   // overwrite an entry that the customer has typed, including while waiting.
@@ -68,7 +72,7 @@
         : 'Drawing size measured. Your manually entered dimensions were kept; please check they match.';
     } catch (error) {
       if (error.name === 'AbortError' || current !== selection) return;
-      measureStatus.textContent = 'We could not measure this drawing automatically. Check the DXF units and geometry or contact us for review.';
+      measureStatus.textContent = 'We could not measure the cutting geometry automatically. Check the drawing or contact us for review.';
     } finally {
       if (measureAbort === controller) measureAbort = null;
     }
@@ -91,12 +95,18 @@
       : 'For multiple parts or if you are unsure, please contact us. We will review your file and help work out sheet requirements.';
   });
   form.addEventListener('submit', (event) => {
-    if (drawingContents.value !== 'single') {
+    if (input.dataset.importError) {
+      event.preventDefault();
+      input.reportValidity();
+    } else if (drawingContents.value !== 'single') {
       event.preventDefault();
       report('quote_blocked', 'manual_quote_required');
       partsHelp.textContent = 'Please contact us for help with multiple parts or if you are unsure. We will review the drawing and sheet requirements.';
       drawingContents.focus();
     }
+  });
+  form.addEventListener('formdata', (event) => {
+    if (cuttingFile) event.formData.set('vector_file', cuttingFile);
   });
 
   expand.addEventListener('click', () => {
@@ -110,6 +120,44 @@
     if (!imageBox.hidden) expand.focus();
   });
 
+  async function showPdfPage(file, previewPdf, current, pathsExtracted = false) {
+    const controller = new AbortController();
+    pdfAbort = controller;
+    const reason = pathsExtracted
+      ? 'Showing the original PDF page. Check the measured part dimensions before requesting a price.'
+      : 'This PDF needs a drawing review. For instant pricing, upload a single-page vector PDF at actual size, with text converted to curves, or upload a DXF.';
+    if (!pathsExtracted) importStatus(reason);
+    message.textContent = 'Opening the PDF preview…';
+    const box = document.createElement('div');
+    box.className = 'quote-preview-pdf quote-preview-canvas';
+    box.tabIndex = 0;
+    box.setAttribute('role', 'region');
+    box.setAttribute('aria-label', 'PDF drawing preview');
+    renderBox.append(box);
+    imageBox.hidden = renderBox.hidden = false;
+    try {
+      await previewPdf(file, box, pdfControls, {
+        signal: controller.signal,
+        onPage(width, height) {
+          previewWidth.textContent = `Page width: ${format.format(width)} mm`;
+          previewHeight.textContent = `Page height: ${format.format(height)} mm`;
+          previewLength.textContent = 'Estimated path length: unavailable';
+          measurements.hidden = false;
+          message.textContent = reason;
+        },
+        onError() { message.textContent = 'This PDF page could not be displayed. Choose another page or upload a new file.'; },
+      });
+      if (current === selection) report('quote_preview_ready');
+    } catch (error) {
+      if (current !== selection) return;
+      imageBox.hidden = true;
+      if (dialog.open) dialog.close();
+      message.textContent = 'We could not open this PDF. Try an unlocked, readable PDF or upload a DXF.';
+      if (!pathsExtracted) importStatus(message.textContent);
+      report('quote_preview_error', 'drawing_unreadable');
+    }
+  }
+
   input.addEventListener('change', () => {
     original=input.files[0];
     units.value='';
@@ -120,6 +168,9 @@
   async function prepare() {
     const current = ++selection;
     if (measureAbort) measureAbort.abort();
+    if (pdfAbort) pdfAbort.abort();
+    pdfAbort = null;
+    cuttingFile = null;
     for (const field of [widthInput, heightInput]) {
       if (field.dataset.autoMeasured === '1') { field.value = ''; delete field.dataset.autoMeasured; }
     }
@@ -130,6 +181,7 @@
     renderBox.replaceChildren();
     renderBox.hidden = true;
     imageBox.hidden = true;
+    pdfControls.hidden = true;
     measurements.hidden = true;
     previewWidth.textContent = '';
     previewHeight.textContent = '';
@@ -150,12 +202,15 @@
       return;
     }
     importStatus('Please wait while we prepare your drawing.');
+    const isPdf = /\.pdf$/i.test(file.name);
+    let pdf;
     try {
       let dxf;
-      if (/\.pdf$/i.test(file.name)) {
+      if (isPdf) {
         message.textContent='Reading the cutting paths from your PDF…';
-        const {pdfCuttingDxf}=await import(pdfUrl);
-        dxf=await pdfCuttingDxf(new Uint8Array(await file.arrayBuffer()));
+        pdf = await import(pdfUrl);
+        if (current !== selection) return;
+        dxf = await pdf.pdfCuttingDxf(new Uint8Array(await file.arrayBuffer()));
       } else if (/\.dxf$/i.test(file.name)) {
         const {normalizeDxf}=await import(importUrl);
         const result=normalizeDxf(await file.text(),units.value);
@@ -170,10 +225,14 @@
       if(current!==selection)return;
       file=new File([dxf],file.name.replace(/\.(pdf|dxf)$/i,'.dxf'),{type:'application/dxf'});
       if(file.size>50*1024*1024) throw new Error('The extracted cutting paths exceed 50 MB. Simplify the drawing and try again.');
-      const transfer=new DataTransfer();transfer.items.add(file);input.files=transfer.files;
+      cuttingFile = file;
       importStatus('');
     } catch(error){
       if(current!==selection)return;
+      if (pdf) {
+        await showPdfPage(original, pdf.previewPdf, current);
+        return;
+      }
       message.textContent=error.message || 'The drawing could not be read.';
       importStatus(message.textContent);report('quote_preview_error','drawing_unreadable');return;
     }
@@ -198,14 +257,21 @@
       previewHeight.textContent = result.measurements.height;
       previewLength.textContent = result.measurements.pathLength;
       measurements.hidden = false;
-      message.textContent = result.message;
+      message.textContent = isPdf
+        ? 'Measured from the vector cutting paths in your PDF. Curve lengths are approximate. Verify all measurements before quoting.'
+        : result.message;
       report('quote_preview_ready');
     } catch (error) {
       if (current !== selection) return;
       console.error('DXF preview failed:', error);
-      report('quote_preview_error', 'drawing_unreadable');
       imageBox.hidden = true;
       if (dialog.open) dialog.close();
+      if (pdf) {
+        renderBox.replaceChildren();
+        await showPdfPage(original, pdf.previewPdf, current, true);
+        return;
+      }
+      report('quote_preview_error', 'drawing_unreadable');
       message.textContent = 'We could not open this drawing for preview. Please contact us and share the DXF file so we can help.';
     }
   }

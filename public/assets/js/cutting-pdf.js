@@ -81,8 +81,24 @@ export async function pdfCuttingDxf(bytes) {
     for(let i=0;i<list.fnArray.length;i++){
       const op=names.get(list.fnArray[i]),args=list.argsArray[i]??[];
       switch(op){
-        case 'save':stack.push({...state});break;
-        case 'restore':if(!stack.length)fail();state=stack.pop();break;
+        case 'save':stack.push({state,form:false});state={...state};break;
+        case 'restore':
+          if(!stack.length || stack.at(-1).form)fail();
+          state=stack.pop().state;break;
+        case 'paintFormXObjectBegin': {
+          if(pending.length || clipNext)fail();
+          const [matrix,bounds]=args;
+          stack.push({state,form:true});state={...state};
+          if(matrix)state.matrix=state.matrix.multiply(new DOMMatrix(matrix));
+          if(bounds) {
+            const [x0,y0,x1,y1]=bounds;
+            restrictClip([point(x0,y0),point(x1,y0),point(x1,y1),point(x0,y1)]);
+          }
+          break;
+        }
+        case 'paintFormXObjectEnd':
+          if(pending.length || clipNext || !stack.at(-1)?.form)fail();
+          state=stack.pop().state;break;
         case 'transform':state.matrix=state.matrix.multiply(new DOMMatrix(args));break;
         case 'constructPath':build(args);break;
         case 'clip':case 'eoClip':clipNext=true;break;
@@ -113,4 +129,108 @@ export async function pdfCuttingDxf(bytes) {
     }
     out.push(0,'ENDSEC',0,'EOF');return out.join('\n')+'\n';
   } finally {await task.destroy();}
+}
+
+// Keep the full PDF view available when a document cannot yield cutting paths.
+// The canvas is a visual proof and uses the PDF page dimensions only.
+export async function previewPdf(file, box, controls, {signal, onPage, onError}) {
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  if (signal.aborted) return;
+  const task = getDocument({data: bytes, isEvalSupported: false});
+  const previous = controls.querySelector('[data-pdf-previous]');
+  const next = controls.querySelector('[data-pdf-next]');
+  const pageNumber = controls.querySelector('[data-pdf-page]');
+  const zoomIn = controls.querySelector('[data-pdf-zoom-in]');
+  const zoomOut = controls.querySelector('[data-pdf-zoom-out]');
+  const fit = controls.querySelector('[data-pdf-fit]');
+  let doc, observer, pending, revision = 0, pageIndex = 1, zoom = 1, renderedPage = 0;
+  const maxZoom = 8;
+
+  function dispose() {
+    ++revision;
+    pending?.cancel();
+    observer?.disconnect();
+    void task.destroy().catch(() => {});
+  }
+  signal.addEventListener('abort', dispose, {once: true});
+
+  async function render() {
+    const width = box.clientWidth, height = box.clientHeight;
+    if (!width || !height || signal.aborted) return;
+    const current = ++revision;
+    const requestedPage = pageIndex;
+    pending?.cancel();
+    try {
+      const page = await doc.getPage(requestedPage);
+      if (current !== revision) return;
+      const base = page.getViewport({scale: 1});
+      const scale = Math.min(Math.max(1, width - 12) / base.width, Math.max(1, height - 12) / base.height) * zoom;
+      const view = page.getViewport({scale});
+      const density = Math.min(window.devicePixelRatio || 1, 4096 / Math.max(view.width, view.height));
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.max(1, Math.round(view.width * density));
+      canvas.height = Math.max(1, Math.round(view.height * density));
+      canvas.style.width = `${view.width}px`;
+      canvas.style.height = `${view.height}px`;
+      canvas.setAttribute('aria-label', `PDF page ${requestedPage}`);
+      canvas.setAttribute('role', 'img');
+      pending = page.render({
+        canvasContext: canvas.getContext('2d'),
+        transform: [canvas.width / view.width, 0, 0, canvas.height / view.height, 0, 0],
+        viewport: view,
+      });
+      await pending.promise;
+      if (current !== revision) return;
+      pending = null;
+      box.replaceChildren(canvas);
+      if (renderedPage !== requestedPage) {
+        renderedPage = requestedPage;
+        box.scrollTo(0, 0);
+        previous.disabled = requestedPage === 1;
+        next.disabled = requestedPage === doc.numPages;
+        pageNumber.textContent = `${requestedPage} / ${doc.numPages}`;
+        const fullSize = page.getViewport({scale: 25.4 / 72});
+        onPage(fullSize.width, fullSize.height);
+      } else if (zoom === 1) {
+        box.scrollTo(0, 0);
+      }
+    } catch (error) {
+      if (current === revision && !signal.aborted) throw error;
+    }
+  }
+
+  function refresh() { void render().catch(onError); }
+  function changeZoom(value) {
+    const target = Math.max(1, Math.min(maxZoom, value));
+    if (zoom === target) return;
+    zoom = target;
+    zoomIn.disabled = zoom >= maxZoom;
+    zoomOut.disabled = fit.disabled = zoom === 1;
+    refresh();
+  }
+  try {
+    doc = await task.promise;
+    if (signal.aborted) return;
+    await render();
+    if (signal.aborted) return;
+    controls.querySelector('[data-pdf-pagination]').hidden = doc.numPages === 1;
+    controls.hidden = false;
+    zoomOut.disabled = fit.disabled = true;
+    zoomIn.disabled = false;
+    previous.addEventListener('click', () => { if (pageIndex > 1) { --pageIndex; refresh(); } }, {signal});
+    next.addEventListener('click', () => { if (pageIndex < doc.numPages) { ++pageIndex; refresh(); } }, {signal});
+    zoomIn.addEventListener('click', () => changeZoom(zoom * 1.4), {signal});
+    zoomOut.addEventListener('click', () => changeZoom(zoom / 1.4), {signal});
+    fit.addEventListener('click', () => changeZoom(1), {signal});
+    if (typeof ResizeObserver === 'function') {
+      observer = new ResizeObserver(refresh);
+      observer.observe(box);
+    }
+  } catch (error) {
+    if (!signal.aborted) {
+      signal.removeEventListener('abort', dispose);
+      dispose();
+      throw error;
+    }
+  }
 }

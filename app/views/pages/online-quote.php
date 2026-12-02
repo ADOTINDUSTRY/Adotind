@@ -222,6 +222,18 @@ $knownProjects = require __DIR__ . '/../../data/quote-projects.php';
           <div class="quote-file-preview" hidden aria-live="polite" data-tracking-section="drawing-preview">
             <div class="quote-preview-image" hidden>
               <div class="quote-preview-render" hidden aria-label="Drawing preview"></div>
+              <div class="quote-pdf-controls" hidden>
+                <div data-pdf-pagination role="group" aria-label="PDF pages" hidden>
+                  <button type="button" data-pdf-previous aria-label="Previous PDF page">‹</button>
+                  <output data-pdf-page aria-live="polite"></output>
+                  <button type="button" data-pdf-next aria-label="Next PDF page">›</button>
+                </div>
+                <div role="group" aria-label="Zoom drawing preview">
+                  <button type="button" data-pdf-zoom-out aria-label="Zoom out">−</button>
+                  <button type="button" data-pdf-fit>Fit</button>
+                  <button type="button" data-pdf-zoom-in aria-label="Zoom in">+</button>
+                </div>
+              </div>
               <button type="button" class="quote-preview-expand" data-tracking-control="expand-preview">View fullscreen</button>
               <div class="quote-preview-measurements" hidden>
                 <p class="quote-preview-width"></p>
