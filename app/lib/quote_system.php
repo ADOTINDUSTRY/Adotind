@@ -876,7 +876,7 @@ function quote_build_estimate(array $machine, array $material, array $rate, arra
     $fitB = (int)floor($sheetW / $partH) * (int)floor($sheetH / $partW);
     $partsPerSheet = max($fitA, $fitB);
     if ($partsPerSheet < 1) {
-        throw new RuntimeException('This part does not fit on the configured sheet. Please contact us to review your project.');
+        throw new RuntimeException('The full drawing does not fit on the configured sheet. Please contact us to review your project.');
     }
     $sheetByNest = (int)ceil($qty / $partsPerSheet);
     $partArea = $partW * $partH * $qty;
@@ -947,14 +947,14 @@ function quote_require_reviewed_capacity(array $machine, array $material, array 
     $fits = static fn(float $w, float $h): bool => is_finite($w) && is_finite($h) && $w > 0 && $h > 0
         && (($w <= $bedW && $h <= $bedH) || ($h <= $bedW && $w <= $bedH));
     if (!$fits((float)($input['part_width_mm'] ?? 0), (float)($input['part_height_mm'] ?? 0))) {
-        throw new DomainException('The entered part size does not fit the selected machine’s configured working area. Please contact us for review.');
+        throw new DomainException('The drawing size does not fit the selected machine’s configured working area. Please contact us for review.');
     }
     if (!$fits((float)($material['sheet_width_mm'] ?? 0), (float)($material['sheet_height_mm'] ?? 0))) {
         throw new DomainException('The configured material sheet does not fit the selected machine’s working area. Please contact us for review.');
     }
 }
 
-/** Match a single-part drawing to the requested dimensions without underpricing. */
+/** Match the drawing bounds to the recorded dimensions without underpricing. */
 function quote_verified_dxf_size(array $bounds, float $width, float $height): array
 {
     $drawingW = (float)($bounds['width_mm'] ?? 0); $drawingH = (float)($bounds['height_mm'] ?? 0);
@@ -1056,23 +1056,14 @@ function handle_online_quote_calculate(array $siteConfig): never
         online_quote_fail('Security validation failed. Please try again.', 'validation_failed');
     }
 
-    if (($_POST['drawing_contents'] ?? '') !== 'single') {
-        online_quote_fail('For multiple parts or if you are unsure, please contact us so we can review your drawing and sheet requirements.', 'manual_quote_required');
-    }
-
     $project = $_POST['cutting_project'] ?? 'drawing';
     if (!is_string($project) || !in_array($project, quote_cutting_projects(), true) || !isset(quote_project_catalog()[$project])) {
         online_quote_fail('This project option is unavailable. Please choose another project.', 'invalid_options');
     }
     $machineId = (int)($_POST['machine_id'] ?? 0);
     $materialId = (int)($_POST['material_id'] ?? 0);
-    $partW = filter_var($_POST['part_width_mm'] ?? null, FILTER_VALIDATE_FLOAT);
-    $partH = filter_var($_POST['part_height_mm'] ?? null, FILTER_VALIDATE_FLOAT);
-    if ($partW === false || $partH === false || !is_finite($partW) || !is_finite($partH) || $partW < 1 || $partH < 1) {
-        online_quote_fail('Please enter a part width and height of at least 1 mm.', 'invalid_dimensions');
-    }
     $qty = filter_var($_POST['quantity'] ?? 1, FILTER_VALIDATE_INT, ['options'=>['min_range'=>1]]);
-    if ($qty === false) online_quote_fail('Enter a whole number of parts, at least one.', 'invalid_dimensions');
+    if ($qty === false) online_quote_fail('Enter a whole number of sets, at least one.', 'invalid_dimensions');
     $note = trim((string)($_POST['note'] ?? ''));
 
     if (!isset($_FILES['vector_file']) || !is_array($_FILES['vector_file'])) {
@@ -1109,10 +1100,23 @@ function handle_online_quote_calculate(array $siteConfig): never
         online_quote_fail('No supported cutting geometry was found in this DXF drawing.', 'drawing_unreadable');
     }
 
-    try {
-        [$partW, $partH] = quote_verified_dxf_size($verifiedBounds, $partW, $partH);
-    } catch (DomainException $e) {
-        online_quote_fail($e->getMessage(), 'invalid_dimensions');
+    $partW = (float)$verifiedBounds['width_mm'];
+    $partH = (float)$verifiedBounds['height_mm'];
+    if (isset($_POST['part_width_mm']) || isset($_POST['part_height_mm'])) {
+        // A quotation page already open during deployment may still submit these fields.
+        $width = filter_var($_POST['part_width_mm'] ?? null, FILTER_VALIDATE_FLOAT);
+        $height = filter_var($_POST['part_height_mm'] ?? null, FILTER_VALIDATE_FLOAT);
+        if ($width === false || $height === false || $width < 1 || $height < 1) {
+            online_quote_fail('The drawing width and height must each be at least 1 mm.', 'invalid_dimensions');
+        }
+        try {
+            [$partW, $partH] = quote_verified_dxf_size($verifiedBounds, $width, $height);
+        } catch (DomainException $e) {
+            online_quote_fail($e->getMessage(), 'invalid_dimensions');
+        }
+    }
+    if ($partW < 1 || $partH < 1) {
+        online_quote_fail('The drawing width and height must each be at least 1 mm.', 'invalid_dimensions');
     }
     $input = ['machine_id'=>$machineId, 'material_id'=>$materialId, 'cutting_project'=>$project, 'part_width_mm'=>$partW, 'part_height_mm'=>$partH,
         'verified_dxf_bounds'=>$verifiedBounds,
@@ -1260,7 +1264,7 @@ function handle_online_quote_book(array $siteConfig): never
         . "Machine: " . (($result['machine']['name'] ?? '')) . "\n"
         . "Material: " . (($result['material']['name'] ?? '')) . "\n"
         . "Size: {$input['part_width_mm']} x {$input['part_height_mm']} mm\n"
-        . "Qty: {$input['quantity']}\n"
+        . "Sets: {$input['quantity']}\n"
         . "Vector file: " . (($result['original_file'] ?? '')) . "\n"
         . "Measured lines: {$est['vector_length_mm']} mm\n"
         . "Estimated total: {$est['currency']}{$est['total_cost']}\n\n"

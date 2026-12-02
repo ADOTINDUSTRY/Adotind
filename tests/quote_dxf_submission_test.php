@@ -13,7 +13,7 @@ $header = "0\nSECTION\n2\nHEADER\n9\n\$INSUNITS\n70\n4\n0\nENDSEC\n0\nSECTION\n2
 $body = "0\nLINE\n10\n0\n20\n0\n11\n100\n21\n50\n0\nENDSEC\n0\nEOF\n";
 file_put_contents($file, $header . $body);
 $_SERVER['REQUEST_METHOD'] = 'POST';
-$_POST = ['csrf_token'=>'test', 'drawing_contents'=>'single', 'machine_id'=>1, 'material_id'=>1, 'part_width_mm'=>10, 'part_height_mm'=>5, 'quantity'=>1];
+$_POST = ['csrf_token'=>'test', 'machine_id'=>1, 'material_id'=>1, 'part_width_mm'=>10, 'part_height_mm'=>5, 'quantity'=>1];
 $_FILES = ['vector_file'=>['error'=>UPLOAD_ERR_OK, 'name'=>'drawing.dxf', 'size'=>filesize($file), 'tmp_name'=>$file]];
 $GLOBALS['testFlash'] = [];
 try { handle_online_quote_calculate(['quote_db_file'=>$root . '/quote.sqlite']); }

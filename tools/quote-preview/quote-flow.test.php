@@ -30,11 +30,10 @@ function expect_rejection(array $post, array $files, string $message): void
     assert_quote(str_contains($GLOBALS['flash']['online_quote_error'] ?? '', $message), "Expected rejection: $message");
 }
 
-expect_rejection(['drawing_contents' => 'multiple'], [], 'multiple parts');
-expect_rejection(['drawing_contents' => 'unsure'], [], 'multiple parts');
-expect_rejection([], [], 'multiple parts');
+expect_rejection([], [], 'upload a vector file');
+expect_rejection(['quantity'=>0], [], 'whole number of sets');
 expect_rejection(
-    ['drawing_contents' => 'single', 'part_width_mm' => '10', 'part_height_mm' => '10'],
+    ['quantity'=>3],
     ['vector_file' => ['error' => UPLOAD_ERR_OK, 'name' => 'drawing.svg', 'size' => 100]],
     'DXF drawing'
 );
@@ -44,7 +43,7 @@ $material = ['sheet_width_mm' => 100, 'sheet_height_mm' => 50, 'sheet_price' => 
 $rate = ['cut_speed_mm_min' => 100, 'pierce_time_sec' => 0];
 $input = ['vector_length_mm' => 200, 'part_width_mm' => 20, 'part_height_mm' => 10, 'quantity' => 3];
 $estimate = quote_build_estimate($machine, $material, $rate, [], $input);
-assert_quote($estimate['cut_minutes'] === 6.0, 'Cut time must account for each copy');
+assert_quote($estimate['cut_minutes'] === 6.0, 'Cut time must account for each set');
 $input['part_width_mm'] = 101;
 try {
     quote_build_estimate($machine, $material, $rate, [], $input);
@@ -55,6 +54,23 @@ try {
 $drawing = tempnam(sys_get_temp_dir(), 'quote-dxf-');
 assert_quote($drawing !== false, 'Could not create DXF fixture');
 try {
+    $separateOutlines = implode("\n", [
+        '0', 'SECTION', '2', 'HEADER', '9', '$INSUNITS', '70', '4', '0', 'ENDSEC',
+        '0', 'SECTION', '2', 'ENTITIES',
+        '0', 'LWPOLYLINE', '90', '4', '70', '1',
+        '10', '0', '20', '0', '10', '20', '20', '0', '10', '20', '20', '10', '10', '0', '20', '10',
+        '0', 'LWPOLYLINE', '90', '4', '70', '1',
+        '10', '50', '20', '0', '10', '70', '20', '0', '10', '70', '20', '10', '10', '50', '20', '10',
+        '0', 'ENDSEC', '0', 'EOF', '',
+    ]);
+    file_put_contents($drawing, $separateOutlines);
+    $bounds = quote_dxf_bounds_mm($drawing);
+    $set = ['part_width_mm'=>$bounds['width_mm'], 'part_height_mm'=>$bounds['height_mm'],
+        'vector_length_mm'=>quote_extract_dxf_length_mm($drawing), 'quantity'=>3];
+    $estimate = quote_build_estimate($machine, array_replace($material, ['sheet_height_mm'=>52]), $rate, [], $set);
+    assert_quote($estimate['vector_length_mm'] === 120.0 && $estimate['cut_minutes'] === 3.6
+        && $estimate['parts_per_sheet'] === 5, 'Each set must include both outlines and use the full drawing footprint.');
+
     $dxf = implode("\n", [
         '0', 'SECTION', '2', 'HEADER', '9', '$INSUNITS', '70', '14', '0', 'ENDSEC',
         '0', 'SECTION', '2', 'ENTITIES',

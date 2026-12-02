@@ -27,9 +27,5 @@
     return {materials, machines};
   }
 
-  function canAutofill(before, current) {
-    return before && current && before.edits === current.edits && before.value === current.value
-      && (!current.value || current.autoMeasured === '1');
-  }
-  return {pairsFor, choices, canAutofill};
+  return {pairsFor, choices};
 });

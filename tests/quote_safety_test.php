@@ -43,7 +43,7 @@ $db->exec('UPDATE quote_materials SET sheet_width_mm=1400,sheet_height_mm=1000 W
 checkQuoteSafety(isset(quote_current_pricing($config,$rotated)['estimate']['total_cost']), 'A part fitting after rotation should be accepted.');
 $large = $input; $large['part_width_mm']=1401; $large['part_height_mm']=999;
 $large['verified_dxf_bounds']=['width_mm'=>1401,'height_mm'=>999];
-expectQuoteReview(fn()=>quote_current_pricing($config,$large), 'part size does not fit');
+expectQuoteReview(fn()=>quote_current_pricing($config,$large), 'drawing size does not fit');
 $db->exec('UPDATE quote_materials SET sheet_width_mm=1000,sheet_height_mm=600 WHERE id=6');
 $db->exec('UPDATE quote_machine_materials SET shop_reviewed=1 WHERE machine_id=1 AND material_id=6');
 $pvc = $input; $pvc['material_id']=6;

@@ -216,7 +216,7 @@ $knownProjects = require __DIR__ . '/../../data/quote-projects.php';
           <label>DXF or vector PDF drawing
             <input type="file" name="vector_file" accept=".dxf,.pdf,application/pdf" aria-describedby="quote-file-help" required data-tracking-control="dxf-upload" />
           </label>
-          <p id="quote-file-help">Upload one part, up to 50 MB. For Aspire, export a 2D DXF or a single-page vector PDF at actual size. Convert text to curves before exporting.</p>
+          <p id="quote-file-help">Upload the drawing for one complete set, up to 50 MB. Export a 2D DXF or a single-page vector PDF at actual size. Convert text to curves before exporting.</p>
           <label data-dxf-unit-label hidden>Drawing units <select data-dxf-unit aria-describedby="quote-dxf-unit-help"><option value="4">Millimetres (mm)</option><option value="1">Inches</option><option value="5">Centimetres</option><option value="6">Metres</option></select>
             <small id="quote-dxf-unit-help">This DXF has no units set. Millimetres are selected by default.</small>
           </label>
@@ -258,15 +258,6 @@ $knownProjects = require __DIR__ . '/../../data/quote-projects.php';
             </dialog>
           </div>
         </div>
-        <label data-tracking-section="part-details">What does your drawing contain?
-          <select name="drawing_contents" class="quote-drawing-contents" required data-tracking-control="drawing-contents">
-            <option value="">Choose an option</option>
-            <option value="single">One part, including any holes or internal cuts</option>
-            <option value="multiple">Multiple separate parts</option>
-            <option value="unsure">I'm not sure</option>
-          </select>
-        </label>
-        <p class="quote-parts-help" aria-live="polite" data-tracking-section="part-details">If you have multiple parts or are unsure, we can review the file and help work out sheet requirements.</p>
         <p data-tracking-section="part-details"><a href="/contact">Contact us for help with your drawing or sheet requirements</a>.</p>
         <button type="button" class="btn quote-next" data-next="material" hidden>Continue to material</button>
       </div>
@@ -295,21 +286,15 @@ $knownProjects = require __DIR__ . '/../../data/quote-projects.php';
         </div>
         <p data-cutting-options-status role="status" aria-live="polite"></p>
         <p data-tracking-section="material-and-machine">Only machine and material combinations reviewed by our shop appear here. Need help or another material? <a href="/contact">Contact us</a>.</p>
-        <button type="button" class="btn quote-next" data-next="parts" hidden>Continue to size and quantity</button>
+        <button type="button" class="btn quote-next" data-next="parts" hidden>Continue to quantity</button>
       </div>
       <div class="quote-stage" data-stage="parts">
         <div class="quote-step-heading" data-tracking-section="part-details">
           <span aria-hidden="true">03</span>
-          <div><h3>Tell us about your parts</h3><p>Enter the actual size of one cut part and the quantity you need. The preview shows the entire drawing, which may contain several parts.</p></div>
+          <div><h3>How many sets do you need?</h3><p>Each set includes everything in your uploaded drawing.</p></div>
         </div>
         <div class="quote-prototype-grid" data-tracking-section="part-details">
-          <label>Part width (mm)
-            <input type="number" name="part_width_mm" min="1" step="0.1" placeholder="Enter width" required data-tracking-control="part-width" />
-          </label>
-          <label>Part height (mm)
-            <input type="number" name="part_height_mm" min="1" step="0.1" placeholder="Enter height" required data-tracking-control="part-height" />
-          </label>
-          <label>Quantity
+          <label>Number of sets
             <input type="number" name="quantity" min="1" step="1" value="1" required data-tracking-control="part-quantity" />
           </label>
         </div>
@@ -317,7 +302,7 @@ $knownProjects = require __DIR__ . '/../../data/quote-projects.php';
           <textarea name="note" rows="3" placeholder="Any details about this job" data-tracking-control="part-notes"></textarea>
         </label>
         <div class="quote-form-footer" data-tracking-section="calculate-quote">
-          <p>Testing estimates assume one part per drawing. Sheet quantities are approximate and must be checked before cutting.</p>
+          <p>Estimated sheet quantities are checked before cutting.</p>
           <button type="submit" class="btn" data-tracking-control="calculate-quote">Calculate Quote <span aria-hidden="true">→</span></button>
         </div>
       </div>
@@ -332,12 +317,12 @@ $knownProjects = require __DIR__ . '/../../data/quote-projects.php';
         <?php if (isset($result['previous_price'])): ?>
           <p class="quote-access-notice" role="status">The price changed from <?= e($result['previous_price']) ?> to <?= e($currency . number_format((float)$est['total_cost'], 2)) ?>. Review this amount before sending your order request.</p>
         <?php elseif ($reviewNotice): ?><p role="status"><?= e($reviewNotice) ?></p><?php endif; ?>
-        <p>File: <strong><?= e((string)($result['original_file'] ?? '')) ?></strong> · Part size: <?= e(number_format((float)($result['input']['part_width_mm'] ?? 0), 1)) ?> × <?= e(number_format((float)($result['input']['part_height_mm'] ?? 0), 1)) ?> mm</p>
+        <p>File: <strong><?= e((string)($result['original_file'] ?? '')) ?></strong> · Drawing size: <?= e(number_format((float)($result['input']['part_width_mm'] ?? 0), 1)) ?> × <?= e(number_format((float)($result['input']['part_height_mm'] ?? 0), 1)) ?> mm · Sets: <?= e((string)($result['input']['quantity'] ?? 1)) ?></p>
         <?php if (!empty($result['warnings']) && is_array($result['warnings'])): ?>
           <p class="alert alert-error"><?= e((string)implode(' ', $result['warnings'])) ?></p>
         <?php endif; ?>
         <div class="quote-stats">
-          <div><strong><?= e((string)$est['vector_length_mm']) ?> mm</strong><span>Cutting length per copy</span></div>
+          <div><strong><?= e((string)$est['vector_length_mm']) ?> mm</strong><span>Cutting length per set</span></div>
           <div><strong><?= e((string)$est['speed_mm_min']) ?> mm/min</strong><span>Cut speed used</span></div>
           <div><strong><?= e((string)$est['total_minutes']) ?> min</strong><span>Total process time</span></div>
           <div><strong><?= e((string)$est['sheets_needed']) ?></strong><span>Estimated sheets (subject to review)</span></div>

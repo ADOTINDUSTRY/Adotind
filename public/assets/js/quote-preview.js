@@ -20,11 +20,7 @@
   const message = preview.querySelector('.quote-preview-message');
   const software = document.querySelector('#quote-drawing-software');
   const softwareHelp = document.querySelector('.quote-software-help');
-  const drawingContents = document.querySelector('.quote-drawing-contents');
-  const partsHelp = document.querySelector('.quote-parts-help');
   const form = input.closest('form');
-  const widthInput = form.elements.part_width_mm;
-  const heightInput = form.elements.part_height_mm;
   const measureStatus = document.querySelector('[data-cutting-measure-status]');
   const vendorUrl = new URL('quote-vendor/preview.js?v=3', document.currentScript.src).href;
   const importUrl = new URL('cutting-import.js?v=2', document.currentScript.src).href;
@@ -39,16 +35,10 @@
   let measureAbort = null;
   let pdfAbort = null;
   const format = new Intl.NumberFormat(undefined, {maximumFractionDigits: 2});
-  const edits = new Map([[widthInput, 0], [heightInput, 0]]);
-  // Remember whether a value came from the last automatic measurement. Never
-  // overwrite an entry that the customer has typed, including while waiting.
-  for (const field of [widthInput, heightInput]) field.addEventListener('input', () => { delete field.dataset.autoMeasured; edits.set(field, edits.get(field) + 1); });
 
   async function measureDrawing(file, current) {
     const controller = new AbortController();
     measureAbort = controller;
-    const fields = [widthInput, heightInput];
-    const before = fields.map(field => ({value:field.value, edits:edits.get(field)}));
     const body = new FormData();
     body.append('csrf_token', form.elements.csrf_token.value);
     body.append('vector_file', file);
@@ -59,17 +49,7 @@
       if (current !== selection) return;
       const values = [Number(data.width_mm), Number(data.height_mm)];
       if (!response.ok || !values.every(value => Number.isFinite(value) && value > 0)) throw new Error('Not measured');
-      let filled = false;
-      fields.forEach((field, index) => {
-        if (window.QuoteCuttingOptions?.canAutofill(before[index], {edits:edits.get(field), value:field.value, autoMeasured:field.dataset.autoMeasured})) {
-          field.value = values[index].toFixed(1);
-          field.dataset.autoMeasured = '1';
-          filled = true;
-        }
-      });
-      measureStatus.textContent = filled
-        ? 'Drawing size measured and added to your part details. Please check it before requesting a price.'
-        : 'Drawing size measured. Your manually entered dimensions were kept; please check they match.';
+      measureStatus.textContent = `Measured drawing size for pricing: ${format.format(values[0])} × ${format.format(values[1])} mm.`;
     } catch (error) {
       if (error.name === 'AbortError' || current !== selection) return;
       measureStatus.textContent = 'We could not measure the cutting geometry automatically. Check the drawing or contact us for review.';
@@ -89,20 +69,10 @@
     };
     softwareHelp.textContent = help[software.value] || 'Choose an option for a starting point, or contact us and we will help.';
   });
-  drawingContents.addEventListener('change', () => {
-    partsHelp.textContent = drawingContents.value === 'single'
-      ? 'Include any holes or internal cuts in that one part. Enter its finished size and the number of copies below.'
-      : 'For multiple parts or if you are unsure, please contact us. We will review your file and help work out sheet requirements.';
-  });
   form.addEventListener('submit', (event) => {
     if (input.dataset.importError) {
       event.preventDefault();
       input.reportValidity();
-    } else if (drawingContents.value !== 'single') {
-      event.preventDefault();
-      report('quote_blocked', 'manual_quote_required');
-      partsHelp.textContent = 'Please contact us for help with multiple parts or if you are unsure. We will review the drawing and sheet requirements.';
-      drawingContents.focus();
     }
   });
   form.addEventListener('formdata', (event) => {
@@ -171,9 +141,6 @@
     if (pdfAbort) pdfAbort.abort();
     pdfAbort = null;
     cuttingFile = null;
-    for (const field of [widthInput, heightInput]) {
-      if (field.dataset.autoMeasured === '1') { field.value = ''; delete field.dataset.autoMeasured; }
-    }
     measureStatus.textContent = '';
     if (dialog.open) dialog.close();
     if (dispose) dispose();

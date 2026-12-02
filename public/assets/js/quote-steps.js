@@ -259,16 +259,12 @@
   });
   open.addEventListener('click', () => selectProject(projects.find(button => button.dataset.quotePath === answer.value)));
   const drawing = form.elements.vector_file;
-  const contents = form.elements.drawing_contents;
   function validateDrawing() {
     const file = drawing.files[0];
     drawing.setCustomValidity(drawing.dataset.importError || (file && (!/\.(dxf|pdf)$/i.test(file.name) || file.size > 50 * 1024 * 1024)
       ? 'Choose a DXF or vector PDF up to 50 MB.' : ''));
-    contents.setCustomValidity(contents.value && contents.value !== 'single'
-      ? 'Please use the contact link for a drawing review.' : '');
   }
   drawing.addEventListener('change', validateDrawing);
-  contents.addEventListener('change', validateDrawing);
   function advance() {
     validateDrawing();
     const stage = stages.find(item => item.dataset.stage === active);
