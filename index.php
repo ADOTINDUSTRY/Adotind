@@ -31,6 +31,10 @@ if ($earlyPath === '/online-quote/neon-request') {
     session_start();
     neon_handle_request();
 }
+if ($earlyPath === '/online-quote/neon-review-proof') {
+    require_once __DIR__ . '/app/lib/neon_artwork_review.php';
+    neon_artwork_review_proof();
+}
 if ($earlyPath === '/site-tracking/consent') {
     require_once __DIR__ . '/app/lib/site_tracking_consent.php';
     site_tracking_record_consent('/var/www/site-tracking', rtrim((string) ($siteConfig['base_url'] ?? ''), '/'));
@@ -44,7 +48,7 @@ if (starts_with($earlyPath, '/media/')) {
 }
 
 session_start();
-if ($earlyPath === '/online-quote/svg-trace' || starts_with($earlyPath, '/online-quote/svg-trace/')) {
+if ($earlyPath === '/online-quote/neon-trace' || $earlyPath === '/online-quote/svg-trace' || starts_with($earlyPath, '/online-quote/svg-trace/')) {
     require_once __DIR__ . '/app/lib/quote_svg_trace.php';
     quote_svg_trace_dispatch($earlyPath);
 }

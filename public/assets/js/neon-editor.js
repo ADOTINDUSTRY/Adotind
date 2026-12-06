@@ -10,7 +10,7 @@
   const engine = window.NeonGeometry;
   const sessionPhoto = window.NeonSessionPhoto;
   const NS = 'http://www.w3.org/2000/svg';
-  const MAX_FILE_BYTES = 16384;
+  const MAX_FILE_BYTES = 262144;
   const WHITE_COVER = '#ffffff';
   const fields = Array.from(root.querySelectorAll('[data-neon-field]'));
   const choices = root.querySelector('[data-neon-fonts]');
@@ -19,6 +19,10 @@
   const fontCategory = root.querySelector('[data-neon-font-category]');
   const fontCards = new Map();
   const fileInput = root.querySelector('[data-neon-import]');
+  const artworkInput = root.querySelector('[data-neon-artwork-file]');
+  const artworkStatus = root.querySelector('[data-neon-artwork-status]');
+  const artworkReferences = new WeakMap();
+  let artworkGeneration = 0;
   const spec = root.querySelector('[data-neon-spec]');
   const requestIntent = root.querySelector('input[name="intent"]');
   const submit = root.querySelector('[data-neon-submit]');
@@ -109,6 +113,13 @@
       if (Array.isArray(saved.lineFonts) && saved.lineFonts.length<=8) design.lineFonts=saved.lineFonts.map(id=>fonts.some(f=>f.id===id)?id:null);
       if (Array.isArray(saved.lineTransforms) && saved.lineTransforms.length<=8) design.lineTransforms=saved.lineTransforms.map(t=>t && ['x','y','rotation'].every(k=>Number.isFinite(t[k])) && Math.abs(t.x)<=200 && Math.abs(t.y)<=200 && Math.abs(t.rotation)<=180 ? {x:t.x,y:t.y,rotation:t.rotation} : null);
       if (design.mount !== 'wall' && design.boardShape === 'contour') design.boardShape = 'rectangle';
+      if (engine.artworkCommands?.(saved.artwork)) {
+        design.artwork = saved.artwork;
+        if (typeof stored.reference?.url === 'string' && stored.reference.url.length <= 1800000 &&
+            /^data:image\/(?:png|webp);base64,[A-Za-z0-9+/=]+$/.test(stored.reference.url)) {
+          artworkReferences.set(design.artwork, stored.reference);
+        }
+      }
       manualLineSpacing = stored.manualLineSpacing === true;
       restoredDesign = true;
     } else {
@@ -316,6 +327,7 @@
         value.text.split('\n').length > 8 || /[\x00-\x09\x0b-\x1f\x7f]/.test(value.text)) {
       return 'Use up to 80 characters and eight lines of text.';
     }
+    if (value.artwork && !engine.artworkCommands(value.artwork)) return 'Trace usable neon centre lines first.';
     for (const [key, values] of Object.entries(options)) {
       if (!values.includes(value[key])) return 'Choose one of the available ' + key + ' options.';
     }
@@ -656,7 +668,7 @@
   const clampZoom = value => Math.min(maxZoom, Math.max(minZoom(), value));
   function render() {
     const longestLine = Math.max(0,...design.text.normalize('NFC').split('\n').map(line=>Array.from(line.replace(/\s/gu,'')).length));
-    const requiredWidth = Math.max(minWidth, longestLine*(shop.mmPerCharacter ?? 100));
+    const requiredWidth = design.artwork ? minWidth : Math.max(minWidth, longestLine*(shop.mmPerCharacter ?? 100));
     const effectiveMin = Math.min(requiredWidth, maxWidth);
     const sizeError = requiredWidth > maxWidth ? 'Split the lettering over more lines to fit the maximum width of '+maxWidth+' mm.' : '';
     if (design.widthMm < effectiveMin) {
@@ -670,17 +682,22 @@
     // on all changes, undo/redo and opening a project. The wall preview is
     // stored separately; checkout details and filenames are not stored here.
     try {
-      window.sessionStorage.setItem(designStorageKey,JSON.stringify({version:1,design,manualLineSpacing}));
+      const reference = design.artwork ? artworkReferences.get(design.artwork) : null;
+      window.sessionStorage.setItem(designStorageKey,JSON.stringify({version:1,design,manualLineSpacing,reference}));
       window.sessionStorage.setItem(textStorageKey,design.text);
     } catch { /* Storage can be disabled without breaking the editor. */ }
     const nextKey = JSON.stringify([design.text, design.font, design.lineFonts, design.lineTransforms, design.widthMm, design.align, design.letterSpacing, design.lineSpacing,
-      design.backing, design.boardShape, design.boardGap, design.mount]);
+      design.backing, design.boardShape, design.boardGap, design.mount, design.artwork]);
     if (nextKey !== geometryKey) {
       geometry = prepareDrawing(design);
       geometryKey = nextKey;
       renderFontSummary();
     }
     root.dataset.scene = design.scene;
+    const lettering = root.querySelector('[data-neon-lettering]');
+    if (lettering) lettering.hidden = Boolean(design.artwork);
+    const returnToLettering = root.querySelector('[data-neon-action="remove-artwork"]');
+    if (returnToLettering) returnToLettering.hidden = !design.artwork;
     root.dataset.power = design.power ? 'on' : 'off';
     root.dataset.backing = design.backing;
     root.querySelector('[data-neon-field="boardShape"]').disabled = design.backing === 'none';
@@ -767,13 +784,14 @@
     widthAllowance = board ? Math.max(0,finished.widthMm-design.widthMm) : 0;
     const freestandingOption = root.querySelector('[data-neon-field="mount"] option[value="freestanding"]');
     freestandingOption.disabled = Boolean(finished && finished.widthMm > 1200.00001 && design.mount !== 'freestanding');
-    root.querySelector('label[for="neon-width"]').textContent = design.backing === 'none' ? 'Lettering width' : 'Finished acrylic width';
+    const signWidthLabel = design.artwork ? 'Artwork width' : 'Lettering width';
+    root.querySelector('label[for="neon-width"]').textContent = design.backing === 'none' ? signWidthLabel : 'Finished acrylic width';
     for (const control of fields.filter(field => field.dataset.neonField === 'widthMm')) {
       const allowanceCorrection=widthAllowance-2*engine.acrylicMargin(design.widthMm,design);
       const maximum = Math.min(design.mount === 'freestanding' ? 1200 : 3000,maxWidth+2*engine.acrylicMargin(maxWidth,design)+allowanceCorrection);
       control.max = maximum;
       control.min = Math.min(maximum,Math.floor(Math.min(3000,effectiveMin+2*engine.acrylicMargin(effectiveMin,design)+allowanceCorrection)*10)/10);
-      control.setAttribute('aria-label',design.backing === 'none' ? 'Lettering width in millimetres' : 'Finished acrylic width in millimetres');
+      control.setAttribute('aria-label',design.backing === 'none' ? signWidthLabel+' in millimetres' : 'Finished acrylic width in millimetres');
       if (control.type === 'range' || control !== document.activeElement) control.value = Number((design.widthMm+widthAllowance).toFixed(1));
     }
     const limitError = finished && !finished.withinLimit ? 'The finished sign must fit within 3,000 × 2,000 mm. Reduce the lettering size or acrylic gap.' : '';
@@ -806,15 +824,16 @@
     const spacerCount = board?.wall ? board.holes.length : 0;
     output('spacers',String(spacerCount));
     if (spec) spec.value = ready ? JSON.stringify(design) : '';
-    const intent = 'production';
+    const intent = design.artwork ? 'review' : 'production';
     if (requestIntent) requestIntent.value = intent;
     if (submit) submit.disabled = !ready;
-    for (const action of ['export', 'export-svg', 'export-dxf']) buttonState(action, !ready);
+    for (const action of ['export', 'export-svg', 'export-dxf']) buttonState(action, !ready || Boolean(design.artwork));
     buttonState('undo', !past.length);
     buttonState('redo', !future.length);
     paint();
     root.dispatchEvent(new CustomEvent('neon:design', {bubbles: true,
-      detail: {spec: ready ? {...design} : null, intent, finished, strokeCount:geometry.paths.length, bendCount:geometry.bendCount, spacerCount, lengthMm: geometry.lengthMm}}));
+      detail: {spec: ready ? {...design} : null, intent, finished, strokeCount:geometry.paths.length, bendCount:geometry.bendCount, spacerCount, lengthMm: geometry.lengthMm,
+        reference: design.artwork ? artworkReferences.get(design.artwork) : null}}));
   }
   function edit(key, input, group) {
     if (!(key in defaults) || key === 'version') return;
@@ -950,6 +969,8 @@
     if (action === 'start-over') {root.querySelector('[data-neon-reset-dialog]').showModal();return;}
     if (action === 'cancel-reset') {root.querySelector('[data-neon-reset-dialog]').close();return;}
     if (action === 'confirm-reset') {
+      artworkGeneration++;
+      if (artworkStatus) artworkStatus.textContent = '';
       root.querySelector('[data-neon-reset-dialog]').close();
       past.push({design,manualLineSpacing}); if(past.length>100)past.shift(); future.length=0; sequence=undefined;
       design={...defaults,lineColors:[],lineFonts:[],lineTransforms:[]}; manualLineSpacing=false;
@@ -958,6 +979,17 @@
       clearWall(); render(); output('status','Started a new design.'); return;
     }
     if(action==='move-lines'){moveLinesMode=!moveLinesMode;btn.setAttribute('aria-pressed',String(moveLinesMode));btn.textContent='Move lines: '+(moveLinesMode?'on':'off');paint();return;}
+    if (action === 'remove-artwork') {
+      artworkGeneration++;
+      past.push({design,manualLineSpacing});
+      if (past.length>100) past.shift();
+      future.length=0; sequence=undefined;
+      design={...design};
+      delete design.artwork;
+      artworkStatus.textContent='';
+      render();
+      return;
+    }
     if (action === 'add-line') { if(design.text.split('\n').length<8 && [...design.text].length<80) { changed('text',design.text+'\n',false); root.querySelector('[data-neon-line-text="'+(design.text.split('\n').length-1)+'"]')?.focus(); } return; }
     if (action === 'auto-base-size') {
       past.push({design,manualLineSpacing});
@@ -1015,11 +1047,11 @@
       camera();
     }
     if (action === 'export-svg' || action === 'export') {
-      if (root.dataset.neonValid !== 'true') return;
+      if (design.artwork || root.dataset.neonValid !== 'true') return;
       download(engine.svg(geometry, design), 'image/svg+xml', 'svg');
       output('status', 'Centerline drawing downloaded.');
     }
-    if (action === 'export-dxf' && root.dataset.neonValid === 'true') {
+    if (action === 'export-dxf' && !design.artwork && root.dataset.neonValid === 'true') {
       download(engine.dxf(geometry,design), 'application/dxf', 'dxf');
       output('status', 'DXF centerlines downloaded in millimetres.');
     }
@@ -1037,6 +1069,7 @@
     future.length = 0;
     sequence = undefined;
     design = Object.fromEntries(Object.keys(defaults).map(key => [key, imported[key]]));
+    if (imported.artwork) design.artwork = imported.artwork;
     const greek=greekLineFonts(design);if(greek.switched)design.lineFonts=greek.next;
     manualLineSpacing = true;
     clearWall();
@@ -1075,6 +1108,64 @@
       openDesign(imported);
     } catch (err) {
       output('status', err instanceof SyntaxError ? 'Choose a valid .neon.json design file.' : err.message);
+    }
+  });
+
+  artworkInput?.addEventListener('change', async () => {
+    const file = artworkInput.files[0];
+    artworkInput.value = '';
+    if (!file) return;
+    const generation = ++artworkGeneration;
+    const message = text => { if (generation === artworkGeneration) artworkStatus.textContent = text; };
+    if (!/^image\/(?:png|jpeg|webp)$/.test(file.type) || file.size > 12*1024*1024) {
+      message('Choose a PNG, JPEG or WebP image up to 12 MB.');
+      return;
+    }
+    message('Preparing your image…');
+    const url = URL.createObjectURL(file);
+    try {
+      const image = new Image();
+      image.src = url;
+      await image.decode();
+      if (!image.naturalWidth || !image.naturalHeight || image.naturalWidth*image.naturalHeight>60000000) {
+        throw new Error('Try a smaller image or crop closer to the sign.');
+      }
+      const scale = Math.min(1,1400/Math.max(image.naturalWidth,image.naturalHeight));
+      const bitmap = document.createElement('canvas');
+      bitmap.width = Math.max(1,Math.round(image.naturalWidth*scale));
+      bitmap.height = Math.max(1,Math.round(image.naturalHeight*scale));
+      bitmap.getContext('2d').drawImage(image,0,0,bitmap.width,bitmap.height);
+      const reference = bitmap.toDataURL('image/webp',.9);
+      if (reference.length>1800000) throw new Error('Try cropping closer to the sign or using a smaller image.');
+      const [,mime,base64] = /^data:(image\/(?:png|webp));base64,(.+)$/.exec(reference) || [];
+      if (!mime) throw new Error('The image could not be prepared.');
+      if (generation !== artworkGeneration) return;
+      const upload = new FormData();
+      upload.set('image',new Blob([Uint8Array.from(atob(base64),c=>c.charCodeAt(0))],{type:mime}),'neon-artwork');
+      const csrf = root.querySelector('[data-neon-quote-form] [name="csrf_token"]')?.value;
+      message('Tracing the centre lines…');
+      const response = await fetch('/online-quote/neon-trace',{
+        method:'POST',body:upload,headers:{'X-CSRF-Token':csrf || '',Accept:'application/json'},credentials:'same-origin'
+      });
+      const result = await response.json();
+      if (!response.ok || typeof result.svg !== 'string') throw new Error(result.error || 'The trace could not be created.');
+      const parsed = new DOMParser().parseFromString(result.svg,'image/svg+xml');
+      const [, , width, height] = (parsed.documentElement.getAttribute('viewBox') || '').split(/[,\s]+/).map(Number);
+      const paths = [...parsed.querySelectorAll('path[d]')].map(path=>path.getAttribute('d'));
+      const artwork = engine.readTracedArtwork(paths,width,height);
+      if (!artwork) throw new Error('The trace is too detailed. Crop to the sign or upload a simpler image.');
+      if (generation !== artworkGeneration) return;
+      past.push({design,manualLineSpacing});
+      if (past.length>100) past.shift();
+      future.length=0; sequence=undefined; moveLinesMode=false;
+      artworkReferences.set(artwork,{url:reference,id:crypto.getRandomValues(new Uint32Array(2)).join('-')});
+      design={...design,artwork,lineColors:[],lineFonts:[],lineTransforms:[]};
+      render();
+      message('6 mm preview ready. Check the finished size and send it for shop review.');
+    } catch (error) {
+      message(error.message || 'The image could not be traced. Try a clearer crop.');
+    } finally {
+      URL.revokeObjectURL(url);
     }
   });
   // Keep the same point on the sign under the cursor or the moving finger midpoint.

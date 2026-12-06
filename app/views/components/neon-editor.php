@@ -91,7 +91,17 @@ $neonIcon = static function (string $key) use ($neonIcons): string {
     </div>
 
     <div class="neon-controls">
-      <details class="neon-group" open>
+      <details class="neon-group" open data-neon-artwork>
+        <summary>Upload a logo or photo</summary>
+        <div class="neon-group-body">
+          <label for="neon-artwork-file">Trace an image into 6 mm neon</label>
+          <input id="neon-artwork-file" type="file" accept="image/png,image/jpeg,image/webp" data-neon-artwork-file data-private aria-describedby="neon-artwork-help">
+          <p class="neon-pairing-help" id="neon-artwork-help">Use a clear logo or a straight-on photo. The shop will check the traced lines before approving your price and cutting file.</p>
+          <p data-neon-artwork-status role="status" aria-live="polite"></p>
+          <button type="button" data-neon-action="remove-artwork" hidden>Return to lettering</button>
+        </div>
+      </details>
+      <details class="neon-group" open data-neon-lettering>
         <summary>Lettering</summary>
         <div class="neon-group-body">
           <textarea id="neon-message" data-neon-field="text" data-private hidden maxlength="160">Hello</textarea>

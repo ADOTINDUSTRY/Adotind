@@ -40,7 +40,7 @@ function neon_db(): PDO
         PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
     ]);
     $db->exec('PRAGMA busy_timeout=5000');
-    if ((int)$db->query('PRAGMA user_version')->fetchColumn() < 2) {
+    if ((int)$db->query('PRAGMA user_version')->fetchColumn() < 3) {
         $db->exec('BEGIN IMMEDIATE');
         try {
             $db->exec("CREATE TABLE IF NOT EXISTS shop (id INTEGER PRIMARY KEY, revision INTEGER NOT NULL, settings TEXT NOT NULL);
@@ -56,7 +56,14 @@ function neon_db(): PDO
                     request_id INTEGER PRIMARY KEY REFERENCES requests(id),
                     cut_ready INTEGER NOT NULL CHECK(cut_ready IN(0,1)),
                     plan TEXT NOT NULL);
-                PRAGMA user_version=2");
+                CREATE TABLE IF NOT EXISTS neon_artwork_reviews (
+                    request_id INTEGER PRIMARY KEY REFERENCES requests(id),
+                    reference BLOB, reference_mime TEXT,
+                    revision INTEGER NOT NULL DEFAULT 1,
+                    draft TEXT, approved_at TEXT, approved_by TEXT,
+                    token_hash TEXT, token_until INTEGER
+                );
+                PRAGMA user_version=3");
             $db->exec('COMMIT');
         } catch (Throwable $e) {
             $db->exec('ROLLBACK');
@@ -103,7 +110,7 @@ function neon_reply(int $status, array $data): never
 
 function neon_measure(string $design, string $intent = 'production', array $fontOverrides = [], array $fontDisabled = []): array
 {
-    if (strlen($design) > 8192) throw new InvalidArgumentException('Design is too large.');
+    if (strlen($design) > 262144) throw new InvalidArgumentException('Design is too large.');
     $payload = json_encode(['design'=>json_decode($design, true, 16, JSON_THROW_ON_ERROR), 'fontOverrides'=>$fontOverrides, 'fontDisabled'=>$fontDisabled], JSON_THROW_ON_ERROR);
     if (strlen($payload) > 5000000) throw new InvalidArgumentException('Font data is too large.');
     $command = ['/usr/bin/timeout','8','/usr/local/bin/node','--max-old-space-size=96',dirname(__DIR__) . '/cli/neon-measure.cjs',$intent];
@@ -119,6 +126,60 @@ function neon_measure(string $design, string $intent = 'production', array $font
     fclose($pipes[1]);
     if (proc_close($proc) !== 0 || !$json) throw new RuntimeException('Geometry service unavailable');
     return json_decode($json, true, 12, JSON_THROW_ON_ERROR);
+}
+
+function neon_prepare_quote(array $proof, array $shop, string $delivery, string $address): array
+{
+    $spec = $proof['design'];
+    $finished = $proof['finished'];
+    $tier = $finished['tier'];
+    $rates = $shop['rates'];
+    $area = $finished['areaMm2'];
+    $acrylicRate = $area > 0 ? ($rates['acrylic'.$tier] ?? null) : 0;
+    $deliveryFee = $delivery === 'delivery' ? ($rates['delivery'.$tier] ?? null) : 0;
+    $breakdown = null;
+    // The separate 8 mm base does not have a configured rate.
+    if (!$proof['reviewOnly'] && $spec['mount'] !== 'freestanding' && $rates !== null && $acrylicRate !== null && $deliveryFee !== null) {
+        $breakdown = [
+            'perMetre'=>$rates['perMetre'], 'base'=>$rates['base'],
+            'tube'=>(int)round(round($proof['lengthMm']) * $rates['perMetre'] / 1000),
+            'backing'=>(int)round($area*$acrylicRate/1000000), 'mount'=>$rates[$spec['mount']],
+            'delivery'=>$deliveryFee, 'acrylicRate'=>$acrylicRate,
+            'strokes'=>$proof['strokeCount'] * ($rates['perStroke'] ?? 0),
+            'bends'=>$proof['bendCount'] * ($rates['perBend'] ?? 0),
+            'spacers'=>$proof['spacerCount'] * ($rates['perSpacer'] ?? 0),
+        ];
+    }
+    $estimate = $breakdown === null ? null : array_sum(array_intersect_key($breakdown,
+        array_flip(['base','tube','backing','mount','delivery','strokes','bends','spacers'])));
+    $spec['finished'] = $finished;
+    foreach (['strokeCount','bendCount','spacerCount'] as $field) $spec[$field] = $proof[$field];
+    if ($proof['standingBase'] !== null) {
+        $spec['standingBase'] = [
+            'widthMm'=>$proof['standingBase']['widthMm'], 'depthMm'=>$proof['standingBase']['depthMm'],
+            'thicknessMm'=>8, 'material'=>'clear acrylic',
+        ];
+    }
+    $spec['delivery'] = $delivery === 'delivery' ? 'delivery'.$tier : 'pickup';
+    if ($delivery === 'delivery') $spec['deliveryAddress'] = trim($address);
+    return ['design'=>$spec,'cents'=>$estimate,'breakdown'=>$breakdown,
+        'width'=>$proof['widthMm'],'height'=>$proof['heightMm'],'length'=>$proof['lengthMm'],
+        'warnings'=>$proof['warnings'],'svg'=>$proof['svg'],'dxf'=>$proof['dxf'],'shopRevision'=>$shop['revision']];
+}
+
+function neon_artwork_reference(mixed $value): array
+{
+    if ($value === null || $value === '') return [null,null];
+    if (!is_string($value) || strlen($value) > 1800000 ||
+        !preg_match('/\Adata:(image\/(?:png|webp));base64,([A-Za-z0-9+\/=]+)\z/D', $value, $match)) {
+        throw new InvalidArgumentException('The reference image could not be saved. Please trace it again.');
+    }
+    $body = base64_decode($match[2], true);
+    $size = $body === false ? false : @getimagesizefromstring($body);
+    if (!$size || ($size['mime'] ?? '') !== $match[1] || max($size[0],$size[1]) > 1400) {
+        throw new InvalidArgumentException('The reference image could not be saved. Please trace it again.');
+    }
+    return [$body,$match[1]];
 }
 
 function neon_handle_request(): never
@@ -142,7 +203,7 @@ function neon_handle_request(): never
     $name = trim($_POST['customer_name']);
     $email = trim($_POST['email']);
     $message = trim($_POST['message']);
-    if (strlen($design) > 8192 || !preg_match('/^[a-f0-9]{32}$/D', $_POST['request_id'])
+    if (strlen($design) > 262144 || !preg_match('/^[a-f0-9]{32}$/D', $_POST['request_id'])
         || $name === '' || strlen($name)>240 || strlen($email)>254 || !filter_var($email,FILTER_VALIDATE_EMAIL) || strlen($message)>4000) {
         neon_reply(422, ['error'=>'Check your name, email and design before sending.']);
     }
@@ -152,11 +213,13 @@ function neon_handle_request(): never
     } catch (Throwable $e) {
         neon_reply(503, ['error'=>'Design requests are temporarily unavailable. Save your design and try again.']);
     }
-    $existing = $db->prepare('SELECT r.id, p.cut_ready FROM requests r LEFT JOIN request_cut_plans p ON p.request_id=r.id WHERE r.request_key=?');
+    $existing = $db->prepare('SELECT r.id, p.cut_ready, a.request_id AS artwork, a.approved_at FROM requests r
+        LEFT JOIN request_cut_plans p ON p.request_id=r.id
+        LEFT JOIN neon_artwork_reviews a ON a.request_id=r.id WHERE r.request_key=?');
     $existing->execute([$key]);
     $saved = $existing->fetch();
     $existing->closeCursor();
-    if ($saved) neon_reply(200, ['reference'=>'N-' . $saved['id'], 'reviewOnly'=>(string)$saved['cut_ready'] === '0']);
+    if ($saved) neon_reply(200, ['reference'=>'N-' . $saved['id'], 'reviewOnly'=>(string)$saved['cut_ready'] === '0' || ($saved['artwork'] && !$saved['approved_at'])]);
     try {
         $shop = neon_settings($db);
         if ($shop['edition'] !== ($_POST['edition'] ?? '') || (string)$shop['revision'] !== ($_POST['revision'] ?? '')) {
@@ -165,9 +228,16 @@ function neon_handle_request(): never
         $proof = neon_measure($design, $intent, is_array($shop['fontOverrides'] ?? null) ? $shop['fontOverrides'] : [], is_array($shop['fontDisabled'] ?? null) ? $shop['fontDisabled'] : []);
         if (isset($proof['error'])) neon_reply(422, ['error'=>$proof['error']]);
         $spec = $proof['design'];
+        $isArtwork = isset($spec['artwork']);
+        if (!$isArtwork && strlen($design) > 8192) neon_reply(422, ['error'=>'The lettering design is too large.']);
+        try {
+            [$reference,$referenceMime] = $isArtwork ? neon_artwork_reference($_POST['reference_image'] ?? null) : [null,null];
+        } catch (InvalidArgumentException $error) {
+            neon_reply(422, ['error'=>$error->getMessage()]);
+        }
         $lineCounts = array_map(static fn($line) => preg_match_all('/[^\s]/u', $line), explode("\n",$spec['text']));
         $requiredWidth = max($shop['minWidth'], max($lineCounts) * $shop['mmPerCharacter']);
-        if ($spec['widthMm'] < $requiredWidth) neon_reply(422, ['error'=>"This lettering needs at least $requiredWidth mm. Increase the width or shorten the longest line."]);
+        if (!$isArtwork && $spec['widthMm'] < $requiredWidth) neon_reply(422, ['error'=>"This lettering needs at least $requiredWidth mm. Increase the width or shorten the longest line."]);
         $db->exec('BEGIN IMMEDIATE');
         $shop = neon_settings($db);
         if ($shop['edition'] !== ($_POST['edition'] ?? '') || (string)$shop['revision'] !== ($_POST['revision'] ?? '') ||
@@ -177,51 +247,25 @@ function neon_handle_request(): never
             $db->exec('ROLLBACK');
             neon_reply(409, ['error'=>'Shop options or pricing changed. Download your design, then reload and review it before sending.']);
         }
-        $finished = $proof['finished'];
-        $tier = $finished['tier'];
-        $rates = $shop['rates'];
-        $area = $finished['areaMm2'];
-        $acrylicRate = $area > 0 ? ($rates['acrylic'.$tier] ?? null) : 0;
-        $deliveryFee = $delivery === 'delivery' ? ($rates['delivery'.$tier] ?? null) : 0;
-        $breakdown = null;
-        // There is no configured rate for the separate 8 mm base. Keep a
-        // freestanding request's final estimate unquoted until it is priced.
-        if (!$proof['reviewOnly'] && $spec['mount'] !== 'freestanding' && $rates !== null && $acrylicRate !== null && $deliveryFee !== null) {
-            $breakdown = [
-                'perMetre'=>$rates['perMetre'], 'base'=>$rates['base'],
-                'tube'=>(int)round(round($proof['lengthMm']) * $rates['perMetre'] / 1000),
-                'backing'=>(int)round($area*$acrylicRate/1000000), 'mount'=>$rates[$spec['mount']],
-                'delivery'=>$deliveryFee, 'acrylicRate'=>$acrylicRate,
-                'strokes'=>$proof['strokeCount'] * ($rates['perStroke'] ?? 0),
-                'bends'=>$proof['bendCount'] * ($rates['perBend'] ?? 0),
-                'spacers'=>$proof['spacerCount'] * ($rates['perSpacer'] ?? 0),
-            ];
-        }
-        $estimate = $breakdown === null ? null : $breakdown['base'] + $breakdown['tube'] + $breakdown['backing'] + $breakdown['mount'] + $breakdown['delivery'] + $breakdown['strokes'] + $breakdown['bends'] + $breakdown['spacers'];
-        $spec['finished'] = $finished;
-        $spec['strokeCount'] = $proof['strokeCount'];
-        $spec['bendCount'] = $proof['bendCount'];
-        $spec['spacerCount'] = $proof['spacerCount'];
-        if ($proof['standingBase'] !== null) {
-            $spec['standingBase'] = [
-                'widthMm'=>$proof['standingBase']['widthMm'],
-                'depthMm'=>$proof['standingBase']['depthMm'],
-                'thicknessMm'=>8, 'material'=>'clear acrylic',
-            ];
-        }
-        $spec['delivery'] = $delivery === 'delivery' ? 'delivery'.$tier : 'pickup';
-        if ($delivery === 'delivery') $spec['deliveryAddress'] = trim($address);
+        $quote = neon_prepare_quote($proof, $shop, $delivery, $address);
         $insert = $db->prepare('INSERT INTO requests(request_key,name,email,message,design,width_mm,height_mm,tube_length_mm,warnings,estimated_cents,retail_breakdown,settings_revision,svg,dxf)
             VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(request_key) DO NOTHING');
-        $insert->execute([$key,$name,$email,$message,json_encode($spec, JSON_THROW_ON_ERROR),$proof['widthMm'],$proof['heightMm'],
-            $proof['lengthMm'],json_encode($proof['warnings'], JSON_THROW_ON_ERROR),$estimate,
-            $breakdown === null ? null : json_encode($breakdown, JSON_THROW_ON_ERROR),$shop['revision'],$proof['svg'],$proof['dxf']]);
+        $insert->execute([$key,$name,$email,$message,json_encode($quote['design'], JSON_THROW_ON_ERROR),$quote['width'],$quote['height'],
+            $quote['length'],json_encode($quote['warnings'], JSON_THROW_ON_ERROR),$quote['cents'],
+            $quote['breakdown'] === null ? null : json_encode($quote['breakdown'], JSON_THROW_ON_ERROR),$quote['shopRevision'],$quote['svg'],$quote['dxf']]);
         $fresh = $insert->rowCount();
+        if ($fresh && $isArtwork) {
+            $put = $db->prepare('INSERT INTO neon_artwork_reviews(request_id,reference,reference_mime) VALUES (?,?,?)');
+            $put->bindValue(1,(int)$db->lastInsertId(),PDO::PARAM_INT);
+            $put->bindValue(2,$reference,$reference === null ? PDO::PARAM_NULL : PDO::PARAM_LOB);
+            $put->bindValue(3,$referenceMime);
+            $put->execute();
+        }
         $existing->execute([$key]);
         $saved = $existing->fetch();
         $existing->closeCursor();
         $id = (int)$saved['id'];
-        $reviewOnly = $fresh ? $proof['reviewOnly'] : (string)$saved['cut_ready'] === '0';
+        $reviewOnly = $fresh ? $proof['reviewOnly'] : ((string)$saved['cut_ready'] === '0' || ($saved['artwork'] && !$saved['approved_at']));
         $db->exec('COMMIT');
     } catch (Throwable $e) {
         // The connection is released at the end of the request. SQLite rolls back any open transaction.

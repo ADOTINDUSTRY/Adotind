@@ -713,7 +713,117 @@
     return {shortStrokes,closePaths,tightCurves,sharpReturns,incomplete,requiresReview:shortStrokes>0 || closePaths || tightCurves || sharpReturns || incomplete,locations};
   }
 
+  function artworkCommands(value) {
+    if (!value || !Number.isInteger(value.width) || !Number.isInteger(value.height) ||
+        value.width < 1 || value.height < 1 || value.width > 4096 || value.height > 4096 ||
+        !Array.isArray(value.commands) || value.commands.length < 2 || value.commands.length > 2400) return null;
+    let segments = 0, paths = 0;
+    for (const command of value.commands) {
+      if (!Array.isArray(command) || command.length !== ({M:3,L:3,C:7})[command[0]] ||
+          command.slice(1).some(n => !Number.isFinite(n) || Math.abs(n) > 16000)) return null;
+      if (command[0] === 'M') {
+        if (paths && !segments) return null;
+        paths++;
+        segments = 0;
+      } else {
+        if (!paths) return null;
+        segments++;
+      }
+    }
+    return segments && paths <= 180 ? value.commands : null;
+  }
+
+  function readTracedArtwork(paths, width, height) {
+    const artwork = {width,height,commands:[]};
+    for (const d of paths) {
+      if (typeof d !== 'string' || d.length > 180000 || !/^M/.test(d.trim()) || /[^MLCZ\d.\-+,eE\s]/.test(d)) return null;
+      let start = null;
+      for (const [,type,values] of d.matchAll(/([MLCZ])([^MLCZ]*)/g)) {
+        const coords = values.trim() ? values.trim().split(/[ ,\s]+/).map(Number) : [];
+        if (coords.length !== ({M:2,L:2,C:6,Z:0})[type]) return null;
+        if (type === 'Z') {
+          if (!start) return null;
+          if (distance(start,artwork.commands.at(-1).slice(-2)) > 1e-8) artwork.commands.push(['L',...start]);
+          start = null;
+        } else {
+          if (type === 'M') start = coords;
+          if (!start) return null;
+          artwork.commands.push([type,...coords]);
+        }
+        if (artwork.commands.length > 2400) return null;
+      }
+    }
+    return artworkCommands(artwork) ? artwork : null;
+  }
+
+  function layoutArtwork(spec) {
+    const result = {valid:false, widthMm:0, heightMm:0, lengthMm:0, paths:[], bendCount:0, errors:[], warnings:[],
+      bounds:{width:0,height:0}};
+    const commands = artworkCommands(spec.artwork);
+    if (!commands || !Number.isFinite(spec.widthMm) || spec.widthMm <= TUBE) {
+      result.errors.push('Trace a logo or photo to preview the artwork.');
+      return result;
+    }
+    const box = emptyBounds();
+    let previous;
+    for (const command of commands) {
+      const end = command.slice(-2);
+      include(box, ...end);
+      if (command[0] === 'C') {
+        for (const [axis, includeAxis] of [[0, x => include(box,x,end[1])],[1, y => include(box,end[0],y)]]) {
+          const [p,a,b,q] = [previous[axis],command[axis+1],command[axis+3],end[axis]];
+          for (const t of extrema(p,a,b,q)) includeAxis(cubicAt(p,a,b,q,t));
+        }
+      }
+      previous = end;
+    }
+    const span = box.right - box.left, rise = box.top - box.bottom;
+    // A perfectly vertical line needs a second distinct X coordinate to size by width.
+    const scale = (spec.widthMm - TUBE) / span;
+    if (!Number.isFinite(scale) || rise * scale > 10000 ||
+        commands.some(command=>command.slice(1).some(n=>Math.abs(n)*scale > 100000))) {
+      result.errors.push('This artwork is too narrow or tall to size by width. Adjust the image or trace.');
+      return result;
+    }
+    const runs = [];
+    let run, path, length = 0;
+    function finish() {
+      if (!run || run.length < 2 || length <= 0.00001) return;
+      runs.push(run);
+      result.paths.push({line:0,d:path.join(' ')});
+      result.lengthMm += length;
+    }
+    for (const command of commands) {
+      const coords = [];
+      for (let i=1;i<command.length;i+=2) {
+        coords.push((command[i]-box.left)*scale+TUBE/2, (command[i+1]-box.bottom)*scale+TUBE/2);
+      }
+      const type = command[0];
+      if (type === 'M') {
+        finish();
+        run = [coords];
+        path = [];
+        length = 0;
+      } else {
+        const from = run.length;
+        if (type === 'L') run.push(coords);
+        else flattenCubic(run,run.at(-1),coords.slice(0,2),coords.slice(2,4),coords.slice(4),0,0.05);
+        for (let i=from;i<run.length;i++) length += distance(run[i-1],run[i]);
+      }
+      path.push(type+coords.map(number).join(' '));
+    }
+    finish();
+    result.widthMm = result.bounds.width = spec.widthMm;
+    result.heightMm = result.bounds.height = rise*scale+TUBE;
+    result.bendCount = sharpBends(commands);
+    result.valid = result.lengthMm > 0;
+    if (!result.valid) result.errors.push('There are no usable tube paths in this trace.');
+    Object.defineProperty(result,'runs',{value:runs});
+    return result;
+  }
+
   function layout(options = {}) {
+    if (options.artwork) return layoutArtwork(options);
     const text = String(options.text ?? '').replace(/\r\n?/g,'\n').normalize('NFC');
     const fontId = options.font ?? fonts[0].id;
     const font = Object.hasOwn(globalThis.NeonStrokeFonts, fontId) ? globalThis.NeonStrokeFonts[fontId] : null;
@@ -1295,5 +1405,5 @@
     const g = glyphGeometry(fontId, ch, raw);
     return {advance:g.advance, em:font.em, commands:g.commands.map(command => [...command])};
   }
-  globalThis.NeonGeometry = {fonts, layout, svg, dxf, backboard, finishedSize, freestandingBase, acrylicMargin, inspectManufacturing, lineClearance, repairLayout, countBends, editingGlyph};
+  globalThis.NeonGeometry = {fonts, layout, svg, dxf, backboard, finishedSize, freestandingBase, acrylicMargin, inspectManufacturing, lineClearance, repairLayout, countBends, editingGlyph, artworkCommands, readTracedArtwork};
 })();

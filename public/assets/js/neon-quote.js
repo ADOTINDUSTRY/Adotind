@@ -34,7 +34,7 @@
   }
 
   function signatureOf(data) {
-    return JSON.stringify(['design', 'intent', 'delivery', 'delivery_address', 'customer_name', 'email', 'message'].map(key => String(data.get(key) || '').trim()));
+    return JSON.stringify([...['design', 'intent', 'delivery', 'delivery_address', 'customer_name', 'email', 'message'].map(key => String(data.get(key) || '').trim()),designDetails?.reference?.id || '']);
   }
 
   function clearOldMessage() {
@@ -64,9 +64,9 @@
     address.closest('label').hidden = !address.required;
     if (valid) deliveryOption.textContent = ({120:'Standard delivery',240:'Large-sign delivery',300:'Oversize delivery'})[finished.tier];
     const rates = shop.rates;
-    let label = valid ? (review ? 'Price after shop review' : 'Shop quote on request') : 'Complete your lettering to request a quote';
+    let label = valid ? (review ? 'Price after shop review' : 'Shop quote on request') : 'Complete your design to request a quote';
     let estimate = '';
-    if (valid && rates) {
+    if (valid && rates && !spec.artwork) {
       const acrylicRate = finished.areaMm2 ? rates['acrylic'+finished.tier] : 0;
       const deliveryFee = delivery.value==='delivery' ? rates['delivery'+finished.tier] : 0;
       if ([rates.base,rates.perMetre,rates[spec.mount],acrylicRate,deliveryFee].every(value=>Number.isSafeInteger(value) && value>=0)) {
@@ -100,6 +100,7 @@
     event.preventDefault();
     if (active || !valid || settingsChanged || !form.reportValidity()) return;
     const data = new FormData(form);
+    if (designDetails?.spec?.artwork && designDetails.reference?.url) data.set('reference_image',designDetails.reference.url);
     const signature = signatureOf(data);
     const review = data.get('intent') === 'review';
     if (!Number.isSafeInteger(shop.revision)) {

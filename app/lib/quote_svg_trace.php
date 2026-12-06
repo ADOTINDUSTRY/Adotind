@@ -60,7 +60,8 @@ function quote_svg_trace_dispatch(string $path): never
     header('Cache-Control: private, no-store');
     header('X-Robots-Tag: noindex, nofollow');
     header('X-Content-Type-Options: nosniff');
-    $convert = $path === QUOTE_TRACE_URL . '/convert';
+    $neonTrace = $path === '/online-quote/neon-trace';
+    $convert = $neonTrace || $path === QUOTE_TRACE_URL . '/convert';
     $ai = $path === QUOTE_TRACE_URL . '/ai';
     $enhance = $path === QUOTE_TRACE_URL . '/enhance';
     $enhancePart = $path === QUOTE_TRACE_URL . '/enhance-part';
@@ -68,7 +69,7 @@ function quote_svg_trace_dispatch(string $path): never
         if ($convert || $ai || $enhance || $enhancePart) quote_svg_trace_json(403, ['error'=>'Open Online Quote and enter the testing PIN to use SVG Trace.']);
         redirect('/online-quote?project=svgtrace', 303);
     }
-    if (!isset(quote_project_catalog()['svgtrace'])) quote_svg_trace_json(404, ['error'=>'SVG Trace is unavailable.']);
+    if (!isset(quote_project_catalog()[$neonTrace ? 'neon' : 'svgtrace'])) quote_svg_trace_json(404, ['error'=>'Image tracing is unavailable.']);
     $root = quote_svg_trace_root();
     $method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
     if ($convert || $ai || $enhance || $enhancePart) {
@@ -88,7 +89,7 @@ function quote_svg_trace_dispatch(string $path): never
             quote_svg_trace_enhance($root);
         }
         require_once $root . '/app/lib/conversion.php';
-        quote_svg_trace_upload();
+        quote_svg_trace_upload($neonTrace);
     }
     if (!in_array($method, ['GET', 'HEAD'], true)) {
         header('Allow: GET, HEAD');
@@ -150,7 +151,7 @@ function quote_svg_trace_raster_size(string $source, bool $printing): array
     return $size;
 }
 
-function quote_svg_trace_upload(): never
+function quote_svg_trace_upload(bool $neonTrace = false): never
 {
     [$source, $size] = quote_svg_trace_raster_upload();
     $lock = fopen(sys_get_temp_dir() . '/adot-quote-svg-trace.lock', 'c');
@@ -168,13 +169,13 @@ function quote_svg_trace_upload(): never
     });
     try {
         $started = hrtime(true);
-        $settings = StEngine::normaliseSettings($_POST);
+        $settings = StEngine::normaliseSettings($neonTrace ? ['preset'=>'neon','filter_speckle'=>6] : $_POST);
         quote_svg_trace_start_stream();
         quote_svg_trace_event(['step'=>sprintf('File accepted · %s × %s px',$size[0],$size[1])]);
         quote_svg_trace_event(['step'=>'Preparing bitmap and cleaning edges']);
         $prep = StPrep::prepare($source, $png, $settings);
         if (!$prep) quote_svg_trace_json(422, ['error'=>'Could not read the artwork. Try exporting it as PNG.']);
-        if (($_POST['intent'] ?? '')==='bitmap') {
+        if (!$neonTrace && ($_POST['intent'] ?? '')==='bitmap') {
             quote_svg_trace_event(['step'=>'Building bitmap preview']);
             quote_svg_trace_bitmap($png,$prep['settings'] ?? $settings,$prep);
         }
