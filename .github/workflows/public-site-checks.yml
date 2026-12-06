@@ -20,7 +20,7 @@ jobs:
           node-version: 24
       - name: Check designer geometry and exports
         run: |
-          node --test tools/neon-geometry.test.cjs
+          node --test tools/neon-geometry.test.cjs tools/neon-artwork.test.cjs
           node app/cli/neon-library.cjs
           git diff --exit-code -- app/data/neon-library.json
       - name: Validate the production PHP image
