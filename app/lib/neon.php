@@ -21,10 +21,25 @@ function neon_publish_library(PDO $db): void
     $db->exec('BEGIN IMMEDIATE');
     try {
         $db->exec('CREATE TABLE IF NOT EXISTS font_library (id INTEGER PRIMARY KEY CHECK(id=1), edition TEXT NOT NULL, catalog TEXT NOT NULL)');
+        $previous = $db->query('SELECT catalog FROM font_library WHERE id=1')->fetchColumn();
         $put = $db->prepare('INSERT INTO font_library(id,edition,catalog) VALUES(1,?,?)
             ON CONFLICT(id) DO UPDATE SET edition=excluded.edition,catalog=excluded.catalog WHERE edition<>excluded.edition');
         $put->execute([$library['edition'], json_encode($library['fonts'], JSON_THROW_ON_ERROR)]);
-        if ($put->rowCount()) $db->exec('UPDATE shop SET revision=revision+1 WHERE id=1');
+        if ($put->rowCount()) {
+            // Offer these two requested styles on their first release. Future
+            // catalogue editions leave the ERP's saved font choices alone.
+            $known = $previous === false ? [] : array_column(json_decode($previous, true, 16, JSON_THROW_ON_ERROR), 'id');
+            $newStyles = array_diff(['metro-tube', 'coastline-script'], $known);
+            $db->exec('UPDATE shop SET revision=revision+1 WHERE id=1');
+            if ($newStyles) {
+                $settings = json_decode($db->query('SELECT settings FROM shop WHERE id=1')->fetchColumn(), true, 16, JSON_THROW_ON_ERROR);
+                if (isset($settings['fonts']) && is_array($settings['fonts'])) {
+                    $enabled = array_values(array_unique(array_merge($settings['fonts'], $newStyles)));
+                    $db->prepare("UPDATE shop SET settings=json_set(settings,'$.fonts',json(?)) WHERE id=1")
+                        ->execute([json_encode($enabled, JSON_THROW_ON_ERROR)]);
+                }
+            }
+        }
         $db->exec('COMMIT');
     } catch (Throwable $e) {
         $db->exec('ROLLBACK');

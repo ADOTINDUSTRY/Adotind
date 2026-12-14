@@ -16,7 +16,7 @@ hash.update('unchecked-neon-drawings-v1');
 hash.update(fs.readFileSync(path.join(__dirname, '../data/neon-colors.json'), 'utf8').replace(/\r\n/g, '\n'));
 const geometry = globalThis.NeonGeometry;
 const fonts = geometry.fonts.map(font => {
-  const words = font.id === 'aegean' ? ['Φως'] : ['Studio', 'Light', 'Aa'];
+  const words = font.id === 'aegean' ? ['Φως'] : [font.sample, 'Studio', 'Light', 'Aa'].filter(Boolean);
   for (const text of words) {
     const layout = geometry.layout({text, font: font.id, widthMm: 240});
     if (!layout.valid) continue;

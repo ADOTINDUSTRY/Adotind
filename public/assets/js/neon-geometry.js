@@ -11,6 +11,7 @@
     {id:'invitation', label:'Invitation', category:'Script'},
     {id:'flourish', label:'Flourish', category:'Script'},
     {id:'capitol', label:'Capitol Script', category:'Script'},
+    {id:'coastline-script', label:'Coastline Script', category:'Script', sample:'Coastal Glow'},
     {id:'hand', label:'Handwritten', category:'Handwritten'},
     {id:'terrace', label:'Terrace Hand', category:'Handwritten'},
     {id:'notebook', label:'Notebook', category:'Handwritten'},
@@ -22,6 +23,7 @@
     {id:'orbit', label:'Orbit', category:'Display'},
     {id:'slab', label:'Marquee Slab', category:'Serif'},
     {id:'studio', label:'Studio Sans', category:'Sans'},
+    {id:'metro-tube', label:'Metro Tube', category:'Sans', sample:'Metro Sign'},
     {id:'aegean', label:'Aegean Greek', category:'Sans', sample:'Καλημέρα'}
   ];
   const parsed = new Map();

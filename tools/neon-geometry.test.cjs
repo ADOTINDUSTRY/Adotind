@@ -10,6 +10,17 @@ const design = {
   mount: 'wall', brightness: 85, scene: 'studio', power: true,
 };
 
+test('Metro Tube uses capital shapes while Coastline Script keeps its handwritten case', () => {
+  const shapes = (font, text) => geometry.layout({...design, font, text}).paths.map(stroke => stroke.d);
+  const metro = shapes('metro-tube', 'NT GROUP');
+  assert.ok(metro.length > 0);
+  assert.deepEqual(shapes('metro-tube', 'nt group'), metro);
+  assert.ok(metro.some(path => path.includes('C')), 'rounded sides use real curves');
+  const script = shapes('coastline-script', 'Vice city');
+  assert.ok(script.some(path => path.includes('C')));
+  assert.notDeepEqual(script, shapes('coastline-script', 'VICE CITY'));
+});
+
 function near(actual, expected, tolerance) {
   assert.ok(Math.abs(actual-expected) <= tolerance, actual + ' differs from ' + expected);
 }
